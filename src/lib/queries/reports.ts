@@ -33,6 +33,8 @@ import {
   toReportFromBound,
   toReportToBound,
 } from "@/lib/reports/date-bounds";
+import { parseSearchTerms } from "@/lib/reports/search-terms";
+import { escapeIlikePattern } from "@/lib/utils/search";
 import {
   countContactsWithNotesFast,
   fetchLeadershipContactStats,
@@ -123,6 +125,10 @@ async function fetchFollowUpContacts(
   const toBound = toReportToBound(filters.to);
   if (toBound) {
     query = query.lte("latest_response_at", toBound);
+  }
+
+  for (const term of parseSearchTerms(filters.q)) {
+    query = query.ilike("latest_notes", `%${escapeIlikePattern(term)}%`);
   }
 
   const { data, error } = await query;

@@ -10,6 +10,8 @@ import {
   fetchReportFilterOptions,
 } from "@/lib/queries/reports";
 import { reportFilterSchema } from "@/lib/validations/reports";
+import { parseSearchTerms } from "@/lib/reports/search-terms";
+import { NotesSearch } from "@/components/reports/notes-search";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -47,7 +49,9 @@ export default async function ContactsWithNotesPage({
     to: getParam(resolvedSearchParams, "to"),
     view: getParam(resolvedSearchParams, "view"),
     hasNotes: getParam(resolvedSearchParams, "hasNotes") === "true" ? "true" : undefined,
+    q: getParam(resolvedSearchParams, "q")?.slice(0, 200),
   });
+  const searchTerms = parseSearchTerms(filters.q);
 
   const [contacts, filterOptions] = await Promise.all([
     fetchContactsWithNotes(context, filters),
@@ -71,20 +75,33 @@ export default async function ContactsWithNotesPage({
         </p>
       </div>
 
-      {isLeadership && filterOptions ? (
-        <Suspense fallback={<Skeleton className="ml-auto h-9 w-28 rounded-lg" />}>
-          <ReportFilters
-            filters={filters}
-            options={filterOptions}
-            role={role}
-          />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Suspense fallback={<Skeleton className="h-9 w-full rounded-lg sm:max-w-md" />}>
+          <NotesSearch />
         </Suspense>
+        {isLeadership && filterOptions ? (
+          <Suspense fallback={<Skeleton className="ml-auto h-9 w-28 rounded-lg" />}>
+            <ReportFilters
+              filters={filters}
+              options={filterOptions}
+              role={role}
+            />
+          </Suspense>
+        ) : null}
+      </div>
+
+      {searchTerms.length > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {contacts.length} {contacts.length === 1 ? "contact" : "contacts"} with
+          notes matching “{filters.q}”
+        </p>
       ) : null}
 
       <ContactsWithNotesList
         contacts={contacts}
         viewerId={session.telepastor.id}
         canUseCallQueue={canAccessCallQueue(context)}
+        highlightTerms={searchTerms}
       />
     </div>
   );

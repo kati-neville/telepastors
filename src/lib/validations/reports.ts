@@ -19,6 +19,7 @@ export const reportFilterSchema = z.object({
   to: z.string().optional(),
   view: z.enum(TEAM_PERFORMANCE_VIEWS).optional(),
   hasNotes: z.literal("true").optional(),
+  q: z.string().trim().max(200).optional(),
 });
 
 export type ReportFilterValues = z.infer<typeof reportFilterSchema>;

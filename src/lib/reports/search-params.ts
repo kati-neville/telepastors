@@ -25,5 +25,6 @@ export function parseReportSearchParams(
     view: getSearchParam(params, "view"),
     hasNotes:
       getSearchParam(params, "hasNotes") === "true" ? "true" : undefined,
+    q: getSearchParam(params, "q")?.slice(0, 200),
   });
 }

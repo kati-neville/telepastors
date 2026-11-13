@@ -161,6 +161,7 @@ export function ReportFilters({ filters, options, role, onApply }: ReportFilters
 		if (next.to) params.set("to", next.to);
 		if (next.hasNotes === "true") params.set("hasNotes", "true");
 		if (next.view) params.set("view", next.view);
+		if (next.q) params.set("q", next.q);
 
 		router.replace(params.toString() ? `${pathname}?${params}` : pathname);
 	};
@@ -175,6 +176,7 @@ export function ReportFilters({ filters, options, role, onApply }: ReportFilters
 	const clearDraft = () => {
 		setDraft({
 			view: draft.view,
+			q: draft.q,
 		});
 	};
 

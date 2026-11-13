@@ -3,29 +3,35 @@ import { MessageSquareText, Phone } from "lucide-react";
 import { CallResponseBadge } from "@/components/calls/call-response-badge";
 import { Button } from "@/components/ui/button";
 import { buildTelLink } from "@/lib/config/calling";
+import { splitHighlightSegments } from "@/lib/reports/search-terms";
 import type { FollowUpContact } from "@/types/domain";
 
 type ContactsWithNotesListProps = {
   contacts: FollowUpContact[];
   viewerId: string;
   canUseCallQueue: boolean;
+  highlightTerms?: string[];
 };
 
 export function ContactsWithNotesList({
   contacts,
   viewerId,
   canUseCallQueue,
+  highlightTerms = [],
 }: ContactsWithNotesListProps) {
   if (contacts.length === 0) {
+    const isSearching = highlightTerms.length > 0;
+
     return (
       <div className="rounded-xl border border-dashed px-6 py-12 text-center">
         <MessageSquareText className="mx-auto size-10 text-muted-foreground/60" />
         <h3 className="mt-3 font-heading text-lg font-semibold">
-          No contacts with notes
+          {isSearching ? "No matching notes" : "No contacts with notes"}
         </h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Call notes will appear here when callers record details that need
-          follow-up.
+          {isSearching
+            ? "Try fewer or different words."
+            : "Call notes will appear here when callers record details that need follow-up."}
         </p>
       </div>
     );
@@ -40,6 +46,7 @@ export function ContactsWithNotesList({
             contact={contact}
             viewerId={viewerId}
             canUseCallQueue={canUseCallQueue}
+            highlightTerms={highlightTerms}
           />
         ))}
       </div>
@@ -77,7 +84,10 @@ export function ContactsWithNotesList({
                   )}
                 </td>
                 <td className="max-w-sm px-3 py-3 align-top">
-                  <NoteHighlight text={contact.latestNotes} />
+                  <NoteHighlight
+                    text={contact.latestNotes}
+                    terms={highlightTerms}
+                  />
                 </td>
                 <td className="px-3 py-3 align-top text-muted-foreground">
                   {contact.assigneeName}
@@ -114,10 +124,12 @@ function ContactNoteCard({
   contact,
   viewerId,
   canUseCallQueue,
+  highlightTerms,
 }: {
   contact: FollowUpContact;
   viewerId: string;
   canUseCallQueue: boolean;
+  highlightTerms: string[];
 }) {
   return (
     <div className="rounded-xl border bg-card p-4 shadow-sm">
@@ -135,7 +147,7 @@ function ContactNoteCard({
       </div>
 
       <div className="mt-3">
-        <NoteHighlight text={contact.latestNotes} />
+        <NoteHighlight text={contact.latestNotes} terms={highlightTerms} />
       </div>
 
       <div className="mt-4">
@@ -149,12 +161,25 @@ function ContactNoteCard({
   );
 }
 
-function NoteHighlight({ text }: { text: string }) {
+function NoteHighlight({ text, terms }: { text: string; terms: string[] }) {
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-900/50 dark:bg-amber-950/40">
       <p className="flex items-start gap-2 text-sm font-medium text-amber-950 dark:text-amber-100">
         <MessageSquareText className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-        <span>{text}</span>
+        <span>
+          {splitHighlightSegments(text, terms).map((segment, index) =>
+            segment.match ? (
+              <mark
+                key={index}
+                className="rounded-sm bg-amber-300/80 px-0.5 text-inherit dark:bg-amber-600/60"
+              >
+                {segment.text}
+              </mark>
+            ) : (
+              <span key={index}>{segment.text}</span>
+            ),
+          )}
+        </span>
       </p>
     </div>
   );
