@@ -90,18 +90,12 @@ export async function createCampaignAction(
   }
 
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("campaigns")
-    .insert({
-      organization_id: session.telepastor.organization_id,
-      name: parsed.data.name,
-      description: parsed.data.description || null,
-      event_date: parsed.data.event_date || null,
-      status: parsed.data.status,
-      created_by: session.telepastor.id,
-    })
-    .select("id")
-    .single();
+  const { data, error } = await supabase.rpc("create_campaign", {
+    p_name: parsed.data.name,
+    p_description: parsed.data.description || null,
+    p_event_date: parsed.data.event_date || null,
+    p_status: parsed.data.status,
+  });
 
   if (error || !data) {
     return {
@@ -110,19 +104,22 @@ export async function createCampaignAction(
     };
   }
 
+  const campaignId = data;
+
   await recordAuditEvent({
     actorId: session.telepastor.id,
+    organizationId: session.organizationId,
     action: AUDIT_ACTIONS.CAMPAIGN_CREATED,
     entityType: "campaign",
-    entityId: data.id,
+    entityId: campaignId,
     metadata: {
       name: parsed.data.name,
       status: parsed.data.status,
     },
   });
 
-  revalidateCampaignPaths(data.id);
-  redirect(`/campaigns/${data.id}`);
+  revalidateCampaignPaths(campaignId);
+  redirect(`/campaigns/${campaignId}`);
 }
 
 export async function updateCampaignAction(

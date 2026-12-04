@@ -992,6 +992,15 @@ export type Database = {
         Args: { target_id: string };
         Returns: string;
       };
+      create_campaign: {
+        Args: {
+          p_name: string;
+          p_description?: string | null;
+          p_event_date?: string | null;
+          p_status?: "DRAFT" | "ACTIVE" | "COMPLETED" | "ARCHIVED";
+        };
+        Returns: string;
+      };
       can_manage_campaigns: { Args: Record<string, never>; Returns: boolean };
       can_import_campaign_contacts: {
         Args: Record<string, never>;

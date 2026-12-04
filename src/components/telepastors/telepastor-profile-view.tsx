@@ -55,6 +55,7 @@ export function TelepastorProfileView({
             photoUrl={telepastor.profile_picture_url}
             size="lg"
             className="size-16"
+            downloadable
           />
           <div className="space-y-2">
             <div>

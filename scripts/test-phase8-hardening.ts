@@ -58,11 +58,7 @@ function testErrorSanitization() {
     new Error("new row violates row-level security policy"),
     "Fallback message",
   );
-  assert(
-    sanitized ===
-      "You do not have permission to create this member with the selected role or placement.",
-    "RLS errors are sanitized",
-  );
+  assert(sanitized === "Fallback message", "RLS errors use the action fallback");
   assert(sanitized !== "new row violates row-level security policy", "RLS details hidden");
 
   const userFacing = toClientErrorMessage(

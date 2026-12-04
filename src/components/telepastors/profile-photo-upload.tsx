@@ -63,7 +63,12 @@ export function ProfilePhotoUpload({
 
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-      <TelepastorAvatar name={name} photoUrl={previewUrl} size="lg" />
+      <TelepastorAvatar
+        name={name}
+        photoUrl={previewUrl}
+        size="lg"
+        downloadable={Boolean(photoUrl) && !previewUrl?.startsWith("blob:")}
+      />
       <div className="space-y-2">
         <Label htmlFor={`photo-${telepastorId}`}>Profile photo</Label>
         <input

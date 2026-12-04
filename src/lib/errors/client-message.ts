@@ -42,7 +42,7 @@ export function toClientErrorMessage(
     /42501/.test(trimmed) ||
     /JSON object requested, multiple \(or no\) rows returned/i.test(trimmed)
   ) {
-    return "You do not have permission to create this member with the selected role or placement.";
+    return fallback;
   }
 
   if (/enforce_telepastor_hierarchy|Telepastors must be assigned|must belong to the same Governor/i.test(trimmed)) {

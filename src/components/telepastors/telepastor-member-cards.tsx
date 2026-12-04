@@ -23,6 +23,7 @@ export function TelepastorMemberCards({
                 name={telepastor.name}
                 photoUrl={telepastor.profile_picture_url}
                 size="lg"
+                downloadable
               />
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex items-start justify-between gap-2">

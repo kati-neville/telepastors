@@ -38,17 +38,20 @@ export function TelepastorsTable({
           {telepastors.map((telepastor) => (
             <TableRow key={telepastor.id}>
               <TableCell>
-                <Link
-                  href={`/telepastors/${telepastor.id}`}
-                  className="flex items-center gap-3 font-medium hover:underline"
-                >
+                <div className="flex items-center gap-3">
                   <TelepastorAvatar
                     name={telepastor.name}
                     photoUrl={telepastor.profile_picture_url}
                     size="sm"
+                    downloadable
                   />
-                  {telepastor.name}
-                </Link>
+                  <Link
+                    href={`/telepastors/${telepastor.id}`}
+                    className="font-medium hover:underline"
+                  >
+                    {telepastor.name}
+                  </Link>
+                </div>
               </TableCell>
               <TableCell>{telepastor.phone}</TableCell>
               <TableCell className="max-w-xs truncate">
