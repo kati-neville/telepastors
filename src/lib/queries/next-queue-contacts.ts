@@ -1,3 +1,4 @@
+import { resolveActiveCampaignId } from "@/lib/campaigns/active-campaign";
 import { formatSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 import type { AuthorizationContext } from "@/lib/auth/permissions";
@@ -177,10 +178,20 @@ export async function fetchNextQueueContactRefs(
 ): Promise<NextQueueContactRef[]> {
   const limit = clampQueueLimit(options.limit);
   const skipContactIds = options.skipContactIds ?? [];
+  const campaignId = await resolveActiveCampaignId();
+
+  if (!campaignId) {
+    return [];
+  }
+
+  if (options.campaignId && options.campaignId !== campaignId) {
+    return [];
+  }
+
   const supabase = await createClient();
 
   const { data, error } = await supabase.rpc("get_next_queue_contact_ids", {
-    p_campaign_id: options.campaignId ?? null,
+    p_campaign_id: campaignId,
     p_skip_ids: skipContactIds,
     p_limit: limit,
   });
@@ -199,7 +210,7 @@ export async function fetchNextQueueContactRefs(
   }
 
   return fetchNextQueueContactIdsFallback(context.telepastor.id, {
-    campaignId: options.campaignId,
+    campaignId,
     skipContactIds,
     limit,
   });

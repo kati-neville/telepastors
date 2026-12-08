@@ -55,8 +55,10 @@ export function LeadershipDashboardStats({
 							Dashboard
 						</h2>
 						<p className="text-sm text-muted-foreground">
-							{data.scopeLabel} · unique contact statistics based on latest
-							response.
+							{data.scopeLabel}
+							{filters.campaignId
+								? " · stats for the selected campaign."
+								: " · unique contact statistics based on latest response."}
 						</p>
 					</div>
 					{showFullReportsLink ? (
@@ -79,7 +81,7 @@ export function LeadershipDashboardStats({
 				contactsWithNotesHref={contactsWithNotesHref}
 				showRates={false}
 				extraCards={
-					<StatCard label="Active campaigns" value={data.activeCampaigns} />
+					<StatCard label="Active campaign" value={data.activeCampaigns} />
 				}
 			/>
 

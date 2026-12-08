@@ -275,6 +275,17 @@ export type CallQueueStats = {
   other: number;
 };
 
+export type PastCampaignStats = {
+  campaignId: string;
+  campaignName: string;
+  status: string;
+  assigned: number;
+  completed: number;
+  coming: number;
+  reached: number;
+  completionPercentage: number;
+};
+
 export type CallQueueContact = AssignedContact & {
   prior_attempts: CallAttempt[];
 };

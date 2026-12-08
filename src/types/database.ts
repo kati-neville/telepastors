@@ -1063,7 +1063,15 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_active_campaign_id: {
+        Args: { p_organization_id?: string | null };
+        Returns: string | null;
+      };
       get_my_call_stats: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_my_past_campaign_stats: {
         Args: Record<string, never>;
         Returns: Json;
       };

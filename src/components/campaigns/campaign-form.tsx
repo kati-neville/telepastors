@@ -132,6 +132,10 @@ export function CampaignForm({ campaign }: CampaignFormProps) {
               ))}
             </SelectContent>
           </Select>
+          <p className="text-xs text-muted-foreground">
+            Only one campaign can be Active at a time. Activating this one
+            automatically completes any other Active campaign.
+          </p>
         </div>
       </div>
 

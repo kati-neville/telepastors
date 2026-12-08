@@ -22,10 +22,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { canDistributeContacts } from "@/lib/auth/assignments";
 import { getRoleLabel } from "@/lib/auth/roles";
 import { requireAuthSession } from "@/lib/auth/session";
-import { fetchCallQueueStats } from "@/lib/queries/calls";
+import { fetchActiveCampaign } from "@/lib/campaigns/active-campaign";
+import {
+  fetchMyCallSummary,
+  fetchMyPastCampaignStats,
+} from "@/lib/queries/calls";
 import { fetchDistributionSummary } from "@/lib/queries/assignments";
 import {
-  countContactsWithNotes,
   fetchLeadershipDashboardShell,
   fetchLeadershipRecentActivity,
   fetchTeamPerformanceBundle,
@@ -162,24 +165,26 @@ export default async function DashboardPage({
   );
 
   if (telepastor.role === "TELEPASTOR") {
-    const [stats, recentActivity, contactsWithNotesCount] = await Promise.all([
-      fetchCallQueueStats(),
+    const [summary, recentActivity, pastCampaigns] = await Promise.all([
+      fetchMyCallSummary(),
       fetchTelepastorRecentActivity(
         telepastor.id,
         RECENT_ACTIVITY_PREVIEW_LIMIT,
       ),
-      countContactsWithNotes(context),
+      fetchMyPastCampaignStats(),
     ]);
 
     return (
       <div className="space-y-6">
         {profileBanner}
         <TelepastorDashboard
-          stats={stats}
+          stats={summary.stats}
           telepastorName={telepastor.name}
           organizationName={session.organizationName}
-          contactsWithNotesCount={contactsWithNotesCount}
+          activeCampaignName={summary.campaignName}
+          contactsWithNotesCount={summary.contactsWithNotes}
           recentActivity={recentActivity}
+          pastCampaigns={pastCampaigns}
         />
       </div>
     );
@@ -190,12 +195,20 @@ export default async function DashboardPage({
     telepastor.role === "GOVERNOR" ||
     telepastor.role === "LEADER"
   ) {
+    const activeCampaign = filters.campaignId
+      ? null
+      : await fetchActiveCampaign();
+    const dashboardFilters: ReportFilterValues = {
+      ...filters,
+      campaignId: filters.campaignId ?? activeCampaign?.id,
+    };
+
     return (
       <div className="space-y-6">
         {profileBanner}
         <LeadershipDashboardContent
           context={context}
-          filters={filters}
+          filters={dashboardFilters}
           role={telepastor.role}
           organizationName={session.organizationName}
         />

@@ -11,6 +11,7 @@ import { AUDIT_ACTIONS } from "@/lib/audit/types";
 import { recordAuditEvent } from "@/lib/audit/log";
 import { requireAuthSession } from "@/lib/auth/session";
 import { toActionErrorMessage } from "@/lib/errors/client-message";
+import { resolveActiveCampaignId } from "@/lib/campaigns/active-campaign";
 import {
   fetchNextQueueContacts,
   fetchOwnAssignedContactRow,
@@ -59,6 +60,14 @@ export async function recordCallAttemptAction(
     return {
       success: false,
       error: "Contact not found or not assigned to you.",
+    };
+  }
+
+  const activeCampaignId = await resolveActiveCampaignId();
+  if (!activeCampaignId || contact.campaign_id !== activeCampaignId) {
+    return {
+      success: false,
+      error: "You can only record responses for the active campaign.",
     };
   }
 

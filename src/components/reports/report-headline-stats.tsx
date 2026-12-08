@@ -48,5 +48,5 @@ export function ReportHeadlineStats({
 				description="Latest response marked Coming. % of called."
 			/>
 		</div>
-	);
+	);``
 }

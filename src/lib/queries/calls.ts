@@ -1,5 +1,9 @@
 import { cache } from "react";
 import { sortContactsForCalling } from "@/lib/calls/queue-order";
+import {
+  fetchActiveCampaign,
+  resolveActiveCampaignId,
+} from "@/lib/campaigns/active-campaign";
 import { fetchNextQueueContacts } from "@/lib/queries/next-queue-contacts";
 import { formatSupabaseError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
@@ -13,6 +17,7 @@ import type {
   CallQueueStats,
   CallResponse,
   Contact,
+  PastCampaignStats,
 } from "@/types/domain";
 import type { AssignedContactsFilterValues } from "@/lib/validations/calls";
 
@@ -30,6 +35,15 @@ async function fetchAssignedContactRows(
   telepastorId: string,
   filters?: AssignedContactsFilterValues,
 ) {
+  const campaignId = await resolveActiveCampaignId();
+  if (!campaignId) {
+    return [];
+  }
+
+  if (filters?.campaignId && filters.campaignId !== campaignId) {
+    return [];
+  }
+
   const supabase = await createClient();
 
   return fetchAllPages<Contact>(async (from, to) => {
@@ -37,12 +51,9 @@ async function fetchAssignedContactRows(
       .from("contacts")
       .select("*")
       .eq("current_assignee_id", telepastorId)
+      .eq("campaign_id", campaignId)
       .order("name", { ascending: true })
       .range(from, to);
-
-    if (filters?.campaignId) {
-      query = query.eq("campaign_id", filters.campaignId);
-    }
 
     const search = filters?.q?.trim();
     if (search) {
@@ -123,6 +134,8 @@ async function enrichAssignedContacts(
 export type MyCallSummary = {
   stats: CallQueueStats;
   contactsWithNotes: number;
+  campaignId: string | null;
+  campaignName: string | null;
 };
 
 function asCount(value: unknown): number {
@@ -131,8 +144,9 @@ function asCount(value: unknown): number {
 }
 
 /**
- * One aggregate RPC for the signed-in caller's queue. Deduped per request so
- * the stats + notes count on the same page share a single round-trip.
+ * One aggregate RPC for the signed-in caller's active-campaign queue.
+ * Deduped per request so the stats + notes count on the same page share a
+ * single round-trip.
  */
 export const fetchMyCallSummary = cache(async (): Promise<MyCallSummary> => {
   const supabase = await createClient();
@@ -157,8 +171,36 @@ export const fetchMyCallSummary = cache(async (): Promise<MyCallSummary> => {
       other: asCount(raw.other),
     },
     contactsWithNotes: asCount(raw.contactsWithNotes),
+    campaignId:
+      typeof raw.campaignId === "string" ? raw.campaignId : null,
+    campaignName:
+      typeof raw.campaignName === "string" ? raw.campaignName : null,
   };
 });
+
+export const fetchMyPastCampaignStats = cache(
+  async (): Promise<PastCampaignStats[]> => {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("get_my_past_campaign_stats");
+
+    if (error) {
+      throw new Error(
+        formatSupabaseError(error, "Failed to load past campaign stats."),
+      );
+    }
+
+    return ((data ?? []) as PastCampaignStats[]).map((row) => ({
+      campaignId: row.campaignId,
+      campaignName: row.campaignName,
+      status: row.status,
+      assigned: asCount(row.assigned),
+      completed: asCount(row.completed),
+      coming: asCount(row.coming),
+      reached: asCount(row.reached),
+      completionPercentage: asCount(row.completionPercentage),
+    }));
+  },
+);
 
 /** Stats for the signed-in caller (the RPC resolves the caller itself). */
 export async function fetchCallQueueStats(): Promise<CallQueueStats> {
@@ -226,6 +268,11 @@ export async function fetchCallQueueContact(
     return null;
   }
 
+  const activeCampaignId = await resolveActiveCampaignId();
+  if (!activeCampaignId || contact.campaign_id !== activeCampaignId) {
+    return null;
+  }
+
   const supabase = await createClient();
   const [campaignResult, priorAttempts] = await Promise.all([
     supabase
@@ -258,23 +305,23 @@ export async function fetchCallQueueContact(
 export async function fetchActiveCampaignsForTelepastor(
   context: AuthorizationContext,
 ) {
-  const contacts = await fetchAssignedContacts(context);
-  const campaignIds = [...new Set(contacts.map((contact) => contact.campaign_id))];
-
-  if (campaignIds.length === 0) {
+  const active = await fetchActiveCampaign();
+  if (!active) {
     return [];
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("campaigns")
-    .select("id, name, status")
-    .in("id", campaignIds)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    throw new Error(error.message);
+  const contacts = await fetchAssignedContacts(context, {
+    campaignId: active.id,
+  });
+  if (contacts.length === 0) {
+    return [];
   }
 
-  return data ?? [];
+  return [
+    {
+      id: active.id,
+      name: active.name,
+      status: active.status,
+    },
+  ];
 }

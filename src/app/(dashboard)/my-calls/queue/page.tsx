@@ -1,5 +1,6 @@
 import { requireCallQueueAccess } from "@/app/actions/calls";
 import { CallQueuePanel } from "@/components/calls/call-queue-panel";
+import { fetchActiveCampaign } from "@/lib/campaigns/active-campaign";
 import { fetchActiveWhatsAppTemplates } from "@/lib/queries/broadcasts";
 import {
   fetchCallQueueContact,
@@ -25,7 +26,8 @@ export default async function CallQueuePage({ searchParams }: CallQueuePageProps
   const { context } = await requireCallQueueAccess();
 
   const contactId = getParam(resolvedSearchParams, "contactId");
-  const campaignId = getParam(resolvedSearchParams, "campaignId");
+  const activeCampaign = await fetchActiveCampaign();
+  const campaignId = activeCampaign?.id;
 
   const [stats, initialContacts, whatsAppTemplates] = await Promise.all([
     fetchCallQueueStats(),
@@ -37,6 +39,18 @@ export default async function CallQueuePage({ searchParams }: CallQueuePageProps
     whatsAppTemplates.find((template) => template.is_default)?.id ??
     whatsAppTemplates[0]?.id ??
     null;
+
+  if (!campaignId) {
+    return (
+      <div className="mx-auto max-w-3xl rounded-xl border border-dashed px-6 py-12 text-center">
+        <h2 className="font-heading text-xl font-semibold">No active campaign</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Calling is limited to the active campaign. Ask a governor or super
+          admin to activate one.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <CallQueuePanel

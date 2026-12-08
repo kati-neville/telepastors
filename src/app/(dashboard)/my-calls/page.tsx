@@ -2,6 +2,7 @@ import Link from "next/link";
 import { List, PhoneCall } from "lucide-react";
 import { requireMyCallsAccess } from "@/app/actions/calls";
 import { CallStatsGrid } from "@/components/calls/call-stats-grid";
+import { PastCampaignStatsList } from "@/components/calls/past-campaign-stats-list";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -11,12 +12,20 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { canRetainContactsForCalling } from "@/lib/auth/assignments";
-import { fetchCallQueueStats } from "@/lib/queries/calls";
+import {
+  fetchMyCallSummary,
+  fetchMyPastCampaignStats,
+} from "@/lib/queries/calls";
 
 export default async function MyCallsPage() {
   const { session } = await requireMyCallsAccess();
-  const stats = await fetchCallQueueStats();
+  const [summary, pastCampaigns] = await Promise.all([
+    fetchMyCallSummary(),
+    fetchMyPastCampaignStats(),
+  ]);
+  const stats = summary.stats;
   const canRetain = canRetainContactsForCalling(session.telepastor.role);
+  const hasActiveCampaign = Boolean(summary.campaignId);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -25,7 +34,9 @@ export default async function MyCallsPage() {
           My Calls
         </h2>
         <p className="text-sm text-muted-foreground">
-          Work through contacts assigned to you directly from your phone.
+          {hasActiveCampaign
+            ? `Active campaign: ${summary.campaignName}. Only these assigned contacts appear in your queue.`
+            : "No active campaign. Past campaign totals are shown below."}
         </p>
       </div>
 
@@ -35,15 +46,16 @@ export default async function MyCallsPage() {
         <CardHeader>
           <CardTitle className="text-base">Ready to call?</CardTitle>
           <CardDescription>
-            {stats.remaining} contact{stats.remaining === 1 ? "" : "s"} waiting
-            for a response.
+            {hasActiveCampaign
+              ? `${stats.remaining} contact${stats.remaining === 1 ? "" : "s"} waiting for a response.`
+              : "Activate a campaign to start calling."}
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
           <Button
             className="min-h-14 text-base"
             size="lg"
-            disabled={stats.assigned === 0}
+            disabled={!hasActiveCampaign || stats.assigned === 0}
             render={<Link href="/my-calls/queue" />}
           >
             <PhoneCall />
@@ -53,6 +65,7 @@ export default async function MyCallsPage() {
             variant="outline"
             className="min-h-14 text-base"
             size="lg"
+            disabled={!hasActiveCampaign}
             render={<Link href="/my-calls/list" />}
           >
             <List />
@@ -61,7 +74,7 @@ export default async function MyCallsPage() {
         </CardContent>
       </Card>
 
-      {stats.assigned === 0 ? (
+      {hasActiveCampaign && stats.assigned === 0 ? (
         <div className="rounded-xl border border-dashed px-6 py-10 text-center">
           <h3 className="font-heading text-lg font-semibold">
             No contacts assigned yet
@@ -73,6 +86,8 @@ export default async function MyCallsPage() {
           </p>
         </div>
       ) : null}
+
+      <PastCampaignStatsList campaigns={pastCampaigns} />
     </div>
   );
 }
