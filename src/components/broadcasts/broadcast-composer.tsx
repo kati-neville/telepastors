@@ -2,11 +2,11 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Loader2, Send } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, Info, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
 import {
   confirmBroadcastAction,
-  fetchCampaignContactsAction,
   previewBroadcastAction,
 } from "@/app/actions/broadcasts";
 import { BroadcastStatusBadge } from "@/components/broadcasts/broadcast-status-badge";
@@ -37,244 +37,79 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { BROADCAST_SCOPE_DESCRIPTIONS } from "@/lib/broadcasts/labels";
-
-type BroadcastFormOptions = {
-  campaigns: { id: string; name: string; status: string }[];
-  governors: { id: string; name: string }[];
-  leaders: { id: string; name: string }[];
-  telepastors: { id: string; name: string }[];
-};
-
-type ContactOption = {
-  id: string;
-  name: string;
-  phone: string;
-};
-
-import { CALL_RESPONSE_LABELS } from "@/lib/config/calling";
-import type { BroadcastRecipientScope, BroadcastPreview } from "@/types/domain";
+import {
+  BROADCAST_SCOPE_DESCRIPTIONS,
+  BROADCAST_SCOPE_LABELS,
+} from "@/lib/broadcasts/labels";
+import { parseManualNumbers } from "@/lib/broadcasts/manual-numbers";
+import type { BroadcastAudienceCounts } from "@/lib/broadcasts/recipients";
 import type { BroadcastComposerValues } from "@/lib/validations/broadcasts";
-import { BROADCAST_RECIPIENT_SCOPES } from "@/types/domain";
-
-const ALL_CAMPAIGNS = "__all__";
-const ALL_MEMBERS = "__all__";
-
-function scopeNeedsCampaign(scope: BroadcastRecipientScope) {
-  return (
-    scope === "CAMPAIGN" ||
-    scope === "SELECTED_CONTACTS" ||
-    scope === "RESPONSE_TYPE"
-  );
-}
-
-function scopeOptionalCampaign(scope: BroadcastRecipientScope) {
-  return (
-    scope === "ALL_CONTACTS" ||
-    scope === "GOVERNOR_ORG" ||
-    scope === "LEADER_ORG" ||
-    scope === "TELEPASTOR_ASSIGNMENTS"
-  );
-}
+import {
+  BROADCAST_AUDIENCES,
+  MANUAL_NUMBERS_MAX,
+  type BroadcastAudience,
+  type BroadcastPreview,
+} from "@/types/domain";
 
 type BroadcastComposerProps = {
-  options: BroadcastFormOptions;
-  providerConfigured: boolean;
+  audienceCounts: BroadcastAudienceCounts;
+  providerMode: "live" | "test" | "unconfigured";
   providerName: string | null;
-  providerStatusMessage: string;
+  providerStatusMessage: string | null;
 };
 
 export function BroadcastComposer({
-  options,
-  providerConfigured,
+  audienceCounts,
+  providerMode,
   providerName,
   providerStatusMessage,
 }: BroadcastComposerProps) {
   const router = useRouter();
+  const providerConfigured = providerMode !== "unconfigured";
   const [isPending, startTransition] = useTransition();
-  const [scope, setScope] = useState<BroadcastRecipientScope>("ALL_CONTACTS");
+  const [audience, setAudience] = useState<BroadcastAudience>("ALL_MEMBERS");
   const [message, setMessage] = useState("");
-  const [campaignId, setCampaignId] = useState(ALL_CAMPAIGNS);
-  const [governorId, setGovernorId] = useState(ALL_MEMBERS);
-  const [leaderId, setLeaderId] = useState(ALL_MEMBERS);
-  const [telepastorId, setTelepastorId] = useState(ALL_MEMBERS);
-  const [response, setResponse] = useState<string>("");
-  const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(
-    new Set(),
-  );
-  const [campaignContacts, setCampaignContacts] = useState<ContactOption[]>([]);
-  const [loadingContacts, setLoadingContacts] = useState(false);
+  const [phoneNumbers, setPhoneNumbers] = useState("");
   const [preview, setPreview] = useState<BroadcastPreview | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [pendingValues, setPendingValues] = useState<BroadcastComposerValues | null>(
-    null,
-  );
+  const [pendingValues, setPendingValues] =
+    useState<BroadcastComposerValues | null>(null);
 
-  const needsCampaign = useMemo(() => scopeNeedsCampaign(scope), [scope]);
-  const optionalCampaign = useMemo(() => scopeOptionalCampaign(scope), [scope]);
-
-  const scopeItems = useMemo(
+  const audienceItems = useMemo(
     () =>
-      BROADCAST_RECIPIENT_SCOPES.map((item) => ({
+      BROADCAST_AUDIENCES.map((item) => ({
         value: item,
-        label: BROADCAST_SCOPE_DESCRIPTIONS[item],
+        label:
+          item === "MANUAL_NUMBERS"
+            ? BROADCAST_SCOPE_LABELS[item]
+            : `${BROADCAST_SCOPE_LABELS[item]} (${audienceCounts[item]})`,
       })),
-    [],
+    [audienceCounts],
   );
 
-  const campaignItems = useMemo(() => {
-    const items = options.campaigns.map((campaign) => ({
-      value: campaign.id,
-      label: campaign.name,
-    }));
-
-    if (optionalCampaign) {
-      return [{ value: ALL_CAMPAIGNS, label: "All campaigns" }, ...items];
-    }
-
-    return items;
-  }, [optionalCampaign, options.campaigns]);
-
-  const governorItems = useMemo(
-    () => [
-      { value: ALL_MEMBERS, label: "All governors" },
-      ...options.governors.map((governor) => ({
-        value: governor.id,
-        label: governor.name,
-      })),
-    ],
-    [options.governors],
+  const isManual = audience === "MANUAL_NUMBERS";
+  const parsedNumbers = useMemo(
+    () => parseManualNumbers(phoneNumbers),
+    [phoneNumbers],
   );
-
-  const leaderItems = useMemo(
-    () => [
-      { value: ALL_MEMBERS, label: "All leaders" },
-      ...options.leaders.map((leader) => ({
-        value: leader.id,
-        label: leader.name,
-      })),
-    ],
-    [options.leaders],
-  );
-
-  const telepastorItems = useMemo(
-    () => [
-      { value: ALL_MEMBERS, label: "All telepastors" },
-      ...options.telepastors.map((telepastor) => ({
-        value: telepastor.id,
-        label: telepastor.name,
-      })),
-    ],
-    [options.telepastors],
-  );
-
-  const responseItems = useMemo(
-    () =>
-      Object.entries(CALL_RESPONSE_LABELS).map(([value, label]) => ({
-        value,
-        label,
-      })),
-    [],
-  );
-
-  const resolvedCampaignId =
-    optionalCampaign && !campaignId ? ALL_CAMPAIGNS : campaignId;
-
-  const loadCampaignContacts = (nextCampaignId: string) => {
-    if (!nextCampaignId) {
-      setCampaignContacts([]);
-      setSelectedContactIds(new Set());
-      return;
-    }
-
-    setLoadingContacts(true);
-    fetchCampaignContactsAction(nextCampaignId)
-      .then((result) => {
-        if (result.success && result.data) {
-          setCampaignContacts(result.data);
-          setSelectedContactIds(new Set());
-        } else if (!result.success) {
-          setCampaignContacts([]);
-          setSelectedContactIds(new Set());
-          toast.error(result.error ?? "Failed to load contacts.");
-        }
-      })
-      .finally(() => {
-        setLoadingContacts(false);
-      });
-  };
-
-  const handleScopeChange = (nextScope: BroadcastRecipientScope) => {
-    setScope(nextScope);
-    setGovernorId(ALL_MEMBERS);
-    setLeaderId(ALL_MEMBERS);
-    setTelepastorId(ALL_MEMBERS);
-
-    if (scopeOptionalCampaign(nextScope)) {
-      setCampaignId((current) =>
-        current && current !== ALL_CAMPAIGNS ? current : ALL_CAMPAIGNS,
-      );
-    } else if (campaignId === ALL_CAMPAIGNS) {
-      setCampaignId("");
-    }
-
-    if (nextScope !== "SELECTED_CONTACTS") {
-      setCampaignContacts([]);
-      setSelectedContactIds(new Set());
-    } else if (campaignId && campaignId !== ALL_CAMPAIGNS) {
-      loadCampaignContacts(campaignId);
-    }
-  };
-
-  const handleCampaignChange = (nextCampaignId: string) => {
-    setCampaignId(nextCampaignId);
-    if (scope === "SELECTED_CONTACTS" && nextCampaignId) {
-      loadCampaignContacts(nextCampaignId);
-    }
-  };
-
-  const buildValues = (): BroadcastComposerValues => ({
-    message: message.trim(),
-    scope,
-    campaignId:
-      resolvedCampaignId && resolvedCampaignId !== ALL_CAMPAIGNS
-        ? resolvedCampaignId
-        : undefined,
-    governorId:
-      governorId && governorId !== ALL_MEMBERS ? governorId : undefined,
-    leaderId: leaderId && leaderId !== ALL_MEMBERS ? leaderId : undefined,
-    telepastorId:
-      telepastorId && telepastorId !== ALL_MEMBERS ? telepastorId : undefined,
-    response: response
-      ? (response as BroadcastComposerValues["response"])
-      : undefined,
-    contactIds:
-      scope === "SELECTED_CONTACTS" ? [...selectedContactIds] : undefined,
-  });
-
-  const toggleContact = (contactId: string) => {
-    setSelectedContactIds((current) => {
-      const next = new Set(current);
-      if (next.has(contactId)) {
-        next.delete(contactId);
-      } else {
-        next.add(contactId);
-      }
-      return next;
-    });
-  };
+  const manualNumbersReady =
+    parsedNumbers.valid.length > 0 &&
+    parsedNumbers.valid.length <= MANUAL_NUMBERS_MAX &&
+    parsedNumbers.invalid.length === 0;
 
   const handlePreview = () => {
-    const values = buildValues();
+    const values: BroadcastComposerValues = {
+      message: message.trim(),
+      audience,
+      phoneNumbers: isManual ? phoneNumbers : undefined,
+    };
 
     startTransition(async () => {
       const result = await previewBroadcastAction(values);
-      if (!result.success) {
-        toast.error(result.error ?? "Unable to preview broadcast.");
-        return;
-      }
-      if (!result.data) {
-        toast.error("Unable to preview broadcast.");
+      if (!result.success || !result.data) {
+        toast.error(
+          (!result.success && result.error) || "Unable to preview broadcast.",
+        );
         return;
       }
 
@@ -300,17 +135,23 @@ export function BroadcastComposer({
 
       if (result.data?.status === "UNAVAILABLE") {
         toast.warning(
-          "Broadcast recorded but SMS was not sent. Configure an SMS provider to enable delivery.",
+          "Broadcast recorded but SMS was not sent. Set up Sailup in SMS settings to enable delivery.",
         );
+      } else if (providerMode === "test") {
+        toast.success("Test broadcast recorded. No SMS was sent.");
       } else {
         toast.success("Broadcast sent.");
       }
 
       setMessage("");
-      setSelectedContactIds(new Set());
+      setPhoneNumbers("");
       router.refresh();
     });
   };
+
+  const skippedTotal = preview
+    ? preview.skippedNoPhone + preview.skippedDuplicatePhone
+    : 0;
 
   return (
     <>
@@ -318,8 +159,9 @@ export function BroadcastComposer({
         <CardHeader>
           <CardTitle>New SMS broadcast</CardTitle>
           <CardDescription>
-            Choose recipients, compose your message, preview, then confirm before
-            sending. Use {"{name}"} and {"{campaign}"} for personalization.
+            Send an SMS to ministry members. Preview and confirm before
+            anything is sent. Use {"{name}"} for the member&apos;s name and{" "}
+            {"{campaign}"} for the active campaign.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -328,228 +170,107 @@ export function BroadcastComposer({
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
               <div>
                 <p className="font-medium text-amber-900 dark:text-amber-100">
-                  SMS provider not configured
+                  SMS isn&apos;t ready to send
                 </p>
                 <p className="mt-1 text-amber-800/90 dark:text-amber-200/90">
                   {providerStatusMessage} You can still compose and preview
                   broadcasts; confirmed sends will be recorded as unavailable.
                 </p>
+                <Link
+                  href="/broadcasts/settings"
+                  className="mt-2 inline-block font-medium text-amber-900 underline underline-offset-4 dark:text-amber-100"
+                >
+                  Open SMS settings
+                </Link>
+              </div>
+            </div>
+          ) : providerMode === "test" ? (
+            <div className="flex items-start gap-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm">
+              <Info className="mt-0.5 size-4 shrink-0 text-sky-600" />
+              <div>
+                <p className="font-medium text-sky-900 dark:text-sky-100">
+                  Test mode
+                </p>
+                <p className="mt-1 text-sky-800/90 dark:text-sky-200/90">
+                  {providerStatusMessage}{" "}
+                  <Link
+                    href="/broadcasts/settings"
+                    className="font-medium underline underline-offset-4"
+                  >
+                    SMS settings
+                  </Link>
+                </p>
               </div>
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Provider: <span className="font-medium">{providerName}</span>
+              Sending via <span className="font-medium">{providerName}</span>
             </p>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="broadcast-scope">Recipient group</Label>
-              <Select
-                value={scope}
-                items={scopeItems}
-                onValueChange={(value) => {
-                  if (value) handleScopeChange(value as BroadcastRecipientScope);
-                }}
-              >
-                <SelectTrigger id="broadcast-scope" className="w-full">
-                  <SelectValue placeholder="Select recipient group" />
-                </SelectTrigger>
-                <SelectContent>
-                  {scopeItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {scope === "ALL_CONTACTS" ? (
-                <p className="text-xs text-muted-foreground">
-                  Sends to every contact in the system.
-                </p>
-              ) : scope === "GOVERNOR_ORG" ||
-                scope === "LEADER_ORG" ||
-                scope === "TELEPASTOR_ASSIGNMENTS" ? (
-                <p className="text-xs text-muted-foreground">
-                  Defaults to the whole group. Narrow to one person only if you
-                  need a subset.
-                </p>
-              ) : null}
-            </div>
-
-            {(needsCampaign || optionalCampaign) && (
-              <div className="space-y-2">
-                <Label htmlFor="broadcast-campaign">
-                  Campaign{needsCampaign ? "" : " (optional filter)"}
-                </Label>
-                <Select
-                  value={resolvedCampaignId}
-                  items={campaignItems}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    if (optionalCampaign && value === ALL_CAMPAIGNS) {
-                      setCampaignId(ALL_CAMPAIGNS);
-                      return;
-                    }
-                    handleCampaignChange(value);
-                  }}
-                >
-                  <SelectTrigger id="broadcast-campaign" className="w-full">
-                    <SelectValue
-                      placeholder={
-                        optionalCampaign ? "All campaigns" : "Select campaign"
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {optionalCampaign ? (
-                      <SelectItem value={ALL_CAMPAIGNS}>All campaigns</SelectItem>
-                    ) : null}
-                    {options.campaigns.map((campaign) => (
-                      <SelectItem key={campaign.id} value={campaign.id}>
-                        {campaign.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {scope === "GOVERNOR_ORG" && (
-              <div className="space-y-2">
-                <Label htmlFor="broadcast-governor">Governor (optional)</Label>
-                <Select
-                  value={governorId || ALL_MEMBERS}
-                  items={governorItems}
-                  onValueChange={(value) => setGovernorId(value ?? ALL_MEMBERS)}
-                >
-                  <SelectTrigger id="broadcast-governor" className="w-full">
-                    <SelectValue placeholder="All governors" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_MEMBERS}>All governors</SelectItem>
-                    {options.governors.map((governor) => (
-                      <SelectItem key={governor.id} value={governor.id}>
-                        {governor.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {scope === "LEADER_ORG" && (
-              <div className="space-y-2">
-                <Label htmlFor="broadcast-leader">Leader (optional)</Label>
-                <Select
-                  value={leaderId || ALL_MEMBERS}
-                  items={leaderItems}
-                  onValueChange={(value) => setLeaderId(value ?? ALL_MEMBERS)}
-                >
-                  <SelectTrigger id="broadcast-leader" className="w-full">
-                    <SelectValue placeholder="All leaders" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_MEMBERS}>All leaders</SelectItem>
-                    {options.leaders.map((leader) => (
-                      <SelectItem key={leader.id} value={leader.id}>
-                        {leader.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {scope === "TELEPASTOR_ASSIGNMENTS" && (
-              <div className="space-y-2">
-                <Label htmlFor="broadcast-telepastor">Telepastor (optional)</Label>
-                <Select
-                  value={telepastorId || ALL_MEMBERS}
-                  items={telepastorItems}
-                  onValueChange={(value) =>
-                    setTelepastorId(value ?? ALL_MEMBERS)
-                  }
-                >
-                  <SelectTrigger id="broadcast-telepastor" className="w-full">
-                    <SelectValue placeholder="All telepastors" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_MEMBERS}>All telepastors</SelectItem>
-                    {options.telepastors.map((telepastor) => (
-                      <SelectItem key={telepastor.id} value={telepastor.id}>
-                        {telepastor.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {scope === "RESPONSE_TYPE" && (
-              <div className="space-y-2">
-                <Label htmlFor="broadcast-response">Response type</Label>
-                <Select
-                  value={response}
-                  items={responseItems}
-                  onValueChange={(value) => setResponse(value ?? "")}
-                >
-                  <SelectTrigger id="broadcast-response" className="w-full">
-                    <SelectValue placeholder="Select response" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {responseItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+          <div className="space-y-2">
+            <Label htmlFor="broadcast-audience">Recipient group</Label>
+            <Select
+              value={audience}
+              items={audienceItems}
+              onValueChange={(value) => {
+                if (value) setAudience(value as BroadcastAudience);
+              }}
+            >
+              <SelectTrigger id="broadcast-audience" className="w-full sm:max-w-sm">
+                <SelectValue placeholder="Select recipient group" />
+              </SelectTrigger>
+              <SelectContent>
+                {audienceItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {isManual
+                ? `${BROADCAST_SCOPE_DESCRIPTIONS[audience]}.`
+                : `${BROADCAST_SCOPE_DESCRIPTIONS[audience]}. Inactive members and you are left out.`}
+            </p>
           </div>
 
-          {scope === "SELECTED_CONTACTS" &&
-          resolvedCampaignId &&
-          resolvedCampaignId !== ALL_CAMPAIGNS ? (
+          {isManual ? (
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <Label>Contacts</Label>
+              <Label htmlFor="broadcast-numbers">Phone numbers</Label>
+              <Textarea
+                id="broadcast-numbers"
+                value={phoneNumbers}
+                onChange={(event) => setPhoneNumbers(event.target.value)}
+                placeholder="0241234567, 0501234567"
+                rows={2}
+                maxLength={2000}
+                aria-invalid={parsedNumbers.invalid.length > 0 || undefined}
+              />
+              <p className="text-xs text-muted-foreground">
+                Separate numbers with commas. Up to {MANUAL_NUMBERS_MAX}. If a
+                number belongs to a member, {"{name}"} uses their name;
+                otherwise {"{name}"} is left out.
+              </p>
+              {parsedNumbers.invalid.length > 0 ? (
+                <p className="text-sm text-destructive">
+                  Not a valid phone number: {parsedNumbers.invalid.join(", ")}
+                </p>
+              ) : parsedNumbers.valid.length > MANUAL_NUMBERS_MAX ? (
+                <p className="text-sm text-destructive">
+                  That&apos;s {parsedNumbers.valid.length} numbers. Type at most{" "}
+                  {MANUAL_NUMBERS_MAX}.
+                </p>
+              ) : parsedNumbers.valid.length > 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  {selectedContactIds.size} selected
+                  {parsedNumbers.valid.length}{" "}
+                  {parsedNumbers.valid.length === 1 ? "number" : "numbers"}:{" "}
+                  {parsedNumbers.valid.join(", ")}
+                  {parsedNumbers.duplicates > 0
+                    ? ` (${parsedNumbers.duplicates} repeated left out)`
+                    : ""}
                 </p>
-              </div>
-              {loadingContacts ? (
-                <p className="text-sm text-muted-foreground">Loading contacts...</p>
-              ) : campaignContacts.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No contacts found for this campaign.
-                </p>
-              ) : (
-                <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border p-2">
-                  {campaignContacts.map((contact) => (
-                    <label
-                      key={contact.id}
-                      className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted/60"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedContactIds.has(contact.id)}
-                        onChange={() => toggleContact(contact.id)}
-                        className="size-4 rounded border"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">
-                          {contact.name}
-                        </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {contact.phone}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              )}
+              ) : null}
             </div>
           ) : null}
 
@@ -559,7 +280,7 @@ export function BroadcastComposer({
               id="broadcast-message"
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              placeholder="Hello {name}, reminder about {campaign}..."
+              placeholder="Hello {name}, ..."
               rows={5}
               maxLength={1600}
             />
@@ -571,7 +292,9 @@ export function BroadcastComposer({
           <Button
             type="button"
             className="w-full sm:w-auto"
-            disabled={isPending || !message.trim()}
+            disabled={
+              isPending || !message.trim() || (isManual && !manualNumbersReady)
+            }
             onClick={handlePreview}
           >
             {isPending ? (
@@ -602,8 +325,18 @@ export function BroadcastComposer({
             <div className="space-y-4 text-sm">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <p className="text-muted-foreground">Recipients</p>
+                  <p className="text-muted-foreground">
+                    Recipients
+                    {pendingValues
+                      ? ` · ${BROADCAST_SCOPE_LABELS[pendingValues.audience]}`
+                      : ""}
+                  </p>
                   <p className="text-lg font-semibold">{preview.recipientCount}</p>
+                  {preview.recipientPhones.length > 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {preview.recipientPhones.join(", ")}
+                    </p>
+                  ) : null}
                 </div>
                 <div>
                   <p className="text-muted-foreground">Estimated SMS units</p>
@@ -613,12 +346,22 @@ export function BroadcastComposer({
                 </div>
               </div>
 
-              <div>
-                <p className="mb-1 text-muted-foreground">Message</p>
-                <p className="whitespace-pre-wrap rounded-md border bg-muted/40 p-3">
-                  {pendingValues?.message}
+              {skippedTotal > 0 ? (
+                <p className="text-muted-foreground">
+                  Left out:{" "}
+                  {[
+                    preview.skippedNoPhone
+                      ? `${preview.skippedNoPhone} with no usable phone number`
+                      : null,
+                    preview.skippedDuplicatePhone
+                      ? `${preview.skippedDuplicatePhone} sharing a number already in the list`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  .
                 </p>
-              </div>
+              ) : null}
 
               <div>
                 <p className="mb-1 text-muted-foreground">
@@ -664,6 +407,8 @@ export function BroadcastComposer({
                   <Loader2 className="animate-spin" />
                   Sending...
                 </>
+              ) : preview?.providerMode === "test" ? (
+                "Confirm (test mode)"
               ) : preview?.providerConfigured ? (
                 "Confirm and send"
               ) : (

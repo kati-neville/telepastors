@@ -105,8 +105,10 @@ npm run dev
 | `SUPABASE_SERVICE_ROLE_KEY` | Bootstrap only | Server-only; bootstrap script only |
 | `BOOTSTRAP_ADMIN_*` | Bootstrap only | Super Admin credentials |
 | `BOOTSTRAP_ADMIN_ORGANIZATION_NAME` | Bootstrap only | Organization / ministry name for that Super Admin’s workspace |
-| `SMS_PROVIDER` | Optional | Set to `twilio` to enable SMS |
-| `TWILIO_*` | If SMS | Twilio credentials |
+| `SMS_SECRETS_KEY` | For SMS | Server-only, 32 random bytes (base64) that encrypt each organization's Sailup API key. Changing it makes saved keys unreadable |
+| `SAILUP_API_KEY` | Optional | Server-only shared Sailup key, used by any organization that hasn't saved its own key in SMS settings. Organizations without saved settings send live with it |
+| `SAILUP_SENDER_ID` | Optional | Sender ID for organizations that haven't set one (e.g. `Telepastors`) |
+| `APP_URL` | Optional | Public address for links in SMS (`{link}` → `APP_URL/my-calls/list`). If unset: the Vercel production domain, else the address the app is opened on |
 | `NEXT_PUBLIC_WHATSAPP_MESSAGE_TEMPLATE` | Optional | Fallback WhatsApp template |
 
 ## Deployment checklist
@@ -117,7 +119,7 @@ npm run dev
 - [ ] `SUPABASE_SERVICE_ROLE_KEY` not exposed to client bundle
 - [ ] Supabase Auth Site URL and redirect URLs configured
 - [ ] Storage bucket `profile-pictures` exists
-- [ ] SMS provider configured (if needed) or accept `UNAVAILABLE` status
+- [ ] `SMS_SECRETS_KEY` set, then Sailup API key and approved sender ID saved in Broadcasts → SMS settings (or leave test mode on)
 - [ ] `npm run typecheck && npm run lint && npm run build` pass
 - [ ] Phase test suites pass
 - [ ] Verify login, role-based nav, My Calls on mobile
@@ -127,7 +129,7 @@ npm run dev
 | Service | Required | Notes |
 |---------|----------|-------|
 | **Supabase** | Yes | Auth, database, storage |
-| **Twilio** | Optional | SMS broadcasts only |
+| **Sailup** | Optional | SMS broadcasts and alerts (Ghana); set up per organization in SMS settings |
 | **WhatsApp** | N/A | Manual links only |
 
 ## Security model

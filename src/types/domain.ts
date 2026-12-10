@@ -390,7 +390,23 @@ export const SMS_RECIPIENT_STATUSES = [
 
 export type SmsRecipientStatus = (typeof SMS_RECIPIENT_STATUSES)[number];
 
+/** Audiences offered in the composer: ministry members only. */
+export const BROADCAST_AUDIENCES = [
+  "ALL_MEMBERS",
+  "ALL_GOVERNORS",
+  "ALL_LEADERS",
+  "ALL_TELEPASTORS",
+  "MANUAL_NUMBERS",
+] as const;
+
+/** Most phone numbers that can be typed into one "Specific numbers" broadcast. */
+export const MANUAL_NUMBERS_MAX = 20;
+
+export type BroadcastAudience = (typeof BROADCAST_AUDIENCES)[number];
+
+/** Every scope a stored broadcast can have, including retired contact scopes. */
 export const BROADCAST_RECIPIENT_SCOPES = [
+  ...BROADCAST_AUDIENCES,
   "ALL_CONTACTS",
   "GOVERNOR_ORG",
   "LEADER_ORG",
@@ -439,6 +455,7 @@ export type SmsBroadcastRecipient = {
   id: string;
   broadcast_id: string;
   contact_id: string | null;
+  telepastor_id: string | null;
   phone_normalized: string;
   contact_name: string | null;
   status: SmsRecipientStatus;
@@ -463,6 +480,10 @@ export type BroadcastPreview = {
   estimatedSmsUnits: number;
   messagePreview: string;
   sampleRecipientName: string | null;
+  skippedNoPhone: number;
+  skippedDuplicatePhone: number;
+  recipientPhones: string[];
   providerConfigured: boolean;
+  providerMode: "live" | "test" | "unconfigured";
   providerName: string | null;
 };

@@ -2,6 +2,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../../src/types/database";
 
 type PublicTable = keyof Database["public"]["Tables"];
+/** Tables keyed by an `id` column (excludes e.g. organization_sms_settings). */
+type PublicTableWithId = {
+  [Name in PublicTable]: Database["public"]["Tables"][Name]["Row"] extends {
+    id: string;
+  }
+    ? Name
+    : never;
+}[PublicTable];
 
 const NULL_UUID = "00000000-0000-0000-0000-000000000000";
 
@@ -39,7 +47,7 @@ export function parseNumberArg(
 
 export async function deleteAllRows(
   supabase: SupabaseClient<Database, "public">,
-  table: PublicTable,
+  table: PublicTableWithId,
 ) {
   const { error } = await supabase.from(table).delete().neq("id", NULL_UUID);
 

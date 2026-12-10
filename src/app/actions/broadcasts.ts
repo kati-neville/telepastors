@@ -2,25 +2,30 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { resolveBroadcastRecipients } from "@/lib/broadcasts/recipients";
+import {
+  resolveBroadcastRecipients,
+  type BroadcastRecipient,
+  type ResolvedBroadcastRecipients,
+} from "@/lib/broadcasts/recipients";
 import { canSendSmsBroadcasts } from "@/lib/auth/broadcasts";
 import { AUDIT_ACTIONS } from "@/lib/audit/types";
 import { recordAuditEvent } from "@/lib/audit/log";
 import { requireAuthSession } from "@/lib/auth/session";
 import { toActionErrorMessage } from "@/lib/errors/client-message";
-import { getConfiguredProviderName, getSmsProvider } from "@/lib/sms/get-provider";
+import { getSmsProviderForOrganization } from "@/lib/sms/get-provider";
 import {
-  buildMessagePreview,
   estimateSmsUnits,
   personalizeBroadcastMessage,
 } from "@/lib/sms/message-utils";
 import { SmsProviderNotConfiguredError } from "@/lib/sms/types";
 import { getSmsProviderStatusMessage } from "@/lib/sms/unconfigured-provider";
 import { buildScopeConfig } from "@/lib/queries/broadcasts";
-import { fetchCampaignContactOptions } from "@/lib/broadcasts/recipients";
 import { createClient } from "@/lib/supabase/server";
-import { broadcastComposerSchema } from "@/lib/validations/broadcasts";
-import type { BroadcastPreview } from "@/types/domain";
+import {
+  broadcastComposerSchema,
+  type BroadcastComposerValues,
+} from "@/lib/validations/broadcasts";
+import type { AuthSession, BroadcastPreview } from "@/types/domain";
 
 type ActionResult<T = undefined> =
   | { success: true; data?: T }
@@ -37,43 +42,19 @@ export async function requireBroadcastsAccess() {
   return { session, context };
 }
 
-export async function fetchCampaignContactsAction(
-  campaignId: string,
-): Promise<
-  ActionResult<Array<{ id: string; name: string; phone: string }>>
-> {
-  const session = await requireAuthSession();
-  const context = { telepastor: session.telepastor };
+type PreparedBroadcast = {
+  session: AuthSession;
+  values: BroadcastComposerValues;
+  resolved: ResolvedBroadcastRecipients;
+  bodies: string[];
+  estimatedSmsUnits: number;
+};
 
-  if (!canSendSmsBroadcasts(context)) {
-    return { success: false, error: "You are not allowed to send SMS broadcasts." };
-  }
-
-  try {
-    const contacts = await fetchCampaignContactOptions(campaignId);
-    return {
-      success: true,
-      data: contacts.map((contact) => ({
-        id: contact.id,
-        name: contact.name,
-        phone: contact.phone,
-      })),
-    };
-  } catch (error) {
-    return {
-      success: false,
-      error: toActionErrorMessage(error, "Failed to load contacts."),
-    };
-  }
-}
-
-export async function previewBroadcastAction(
+async function prepareBroadcast(
   values: unknown,
-): Promise<ActionResult<BroadcastPreview>> {
+): Promise<ActionResult<PreparedBroadcast>> {
   const session = await requireAuthSession();
-  const context = { telepastor: session.telepastor };
-
-  if (!canSendSmsBroadcasts(context)) {
+  if (!canSendSmsBroadcasts({ telepastor: session.telepastor })) {
     return { success: false, error: "You are not allowed to send SMS broadcasts." };
   }
 
@@ -85,31 +66,81 @@ export async function previewBroadcastAction(
     };
   }
 
-  const recipients = await resolveBroadcastRecipients(parsed.data);
-  if (recipients.length === 0) {
+  let resolved: ResolvedBroadcastRecipients;
+  try {
+    resolved = await resolveBroadcastRecipients({
+      audience: parsed.data.audience,
+      phoneNumbers: parsed.data.phoneNumbers,
+      organizationId: session.telepastor.organization_id,
+      senderId: session.telepastor.id,
+    });
+  } catch (error) {
     return {
       success: false,
-      error: "No recipients match the selected audience.",
+      error: toActionErrorMessage(error, "Failed to load recipients."),
     };
   }
 
-  const sampleRecipient = recipients[0] ?? null;
-  const provider = getSmsProvider();
+  if (resolved.recipients.length === 0) {
+    return {
+      success: false,
+      error:
+        resolved.skippedNoPhone > 0
+          ? "No one in this group has a usable phone number."
+          : "No active members are in this group.",
+    };
+  }
+
+  const bodies = resolved.recipients.map((recipient) =>
+    personalizeBroadcastMessage(parsed.data.message, {
+      name: recipient.name,
+      campaignName: resolved.campaignName,
+    }),
+  );
 
   return {
     success: true,
     data: {
-      recipientCount: recipients.length,
-      estimatedSmsUnits: estimateSmsUnits(parsed.data.message, recipients.length),
-      messagePreview: buildMessagePreview(parsed.data.message, sampleRecipient
-        ? {
-            name: sampleRecipient.name,
-            campaignName: sampleRecipient.campaign_name,
-          }
-        : undefined),
-      sampleRecipientName: sampleRecipient?.name ?? null,
-      providerConfigured: provider.isConfigured,
-      providerName: getConfiguredProviderName(),
+      session,
+      values: parsed.data,
+      resolved,
+      bodies,
+      estimatedSmsUnits: bodies.reduce(
+        (total, body) => total + estimateSmsUnits(body, 1),
+        0,
+      ),
+    },
+  };
+}
+
+export async function previewBroadcastAction(
+  values: unknown,
+): Promise<ActionResult<BroadcastPreview>> {
+  const prepared = await prepareBroadcast(values);
+  if (!prepared.success) return prepared;
+
+  const { session, values: input, resolved, bodies, estimatedSmsUnits } =
+    prepared.data!;
+  const provider = await getSmsProviderForOrganization(
+    session.telepastor.organization_id,
+  );
+
+  return {
+    success: true,
+    data: {
+      recipientCount: resolved.recipients.length,
+      estimatedSmsUnits,
+      messagePreview: bodies[0] ?? "",
+      sampleRecipientName: resolved.recipients[0]?.name ?? null,
+      skippedNoPhone: resolved.skippedNoPhone,
+      skippedDuplicatePhone: resolved.skippedDuplicatePhone,
+      recipientPhones:
+        input.audience === "MANUAL_NUMBERS"
+          ? resolved.recipients.map((recipient) => recipient.phone_normalized)
+          : [],
+      providerConfigured: provider.provider.isConfigured,
+      providerMode: provider.mode,
+      providerName: provider.label,
     },
   };
 }
@@ -117,31 +148,22 @@ export async function previewBroadcastAction(
 export async function confirmBroadcastAction(
   values: unknown,
 ): Promise<ActionResult<{ broadcastId: string; status: string }>> {
-  const session = await requireAuthSession();
-  const context = { telepastor: session.telepastor };
+  const prepared = await prepareBroadcast(values);
+  if (!prepared.success) return prepared;
 
-  if (!canSendSmsBroadcasts(context)) {
-    return { success: false, error: "You are not allowed to send SMS broadcasts." };
-  }
+  const {
+    session,
+    values: input,
+    resolved,
+    bodies,
+    estimatedSmsUnits,
+  } = prepared.data!;
+  const recipients = resolved.recipients;
 
-  const parsed = broadcastComposerSchema.safeParse(values);
-  if (!parsed.success) {
-    return {
-      success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid broadcast request.",
-    };
-  }
-
-  const recipients = await resolveBroadcastRecipients(parsed.data);
-  if (recipients.length === 0) {
-    return {
-      success: false,
-      error: "No recipients match the selected audience.",
-    };
-  }
-
-  const provider = getSmsProvider();
-  const estimatedSmsUnits = estimateSmsUnits(parsed.data.message, recipients.length);
+  const { provider, statusMessage } = await getSmsProviderForOrganization(
+    session.telepastor.organization_id,
+  );
+  const unavailableMessage = statusMessage ?? getSmsProviderStatusMessage();
   const supabase = await createClient();
   const now = new Date().toISOString();
 
@@ -149,10 +171,16 @@ export async function confirmBroadcastAction(
     .from("sms_broadcasts")
     .insert({
       organization_id: session.telepastor.organization_id,
-      message: parsed.data.message,
-      campaign_id: parsed.data.campaignId ?? null,
-      recipient_scope: parsed.data.scope,
-      scope_config: buildScopeConfig(parsed.data),
+      message: input.message,
+      campaign_id: null,
+      recipient_scope: input.audience,
+      scope_config: buildScopeConfig({
+        audience: input.audience,
+        phones:
+          input.audience === "MANUAL_NUMBERS"
+            ? recipients.map((recipient) => recipient.phone_normalized)
+            : undefined,
+      }),
       recipient_count: recipients.length,
       estimated_sms_units: estimatedSmsUnits,
       provider: provider.isConfigured ? provider.name : null,
@@ -160,9 +188,7 @@ export async function confirmBroadcastAction(
       pending_count: recipients.length,
       created_by: session.telepastor.id,
       confirmed_at: now,
-      error_message: provider.isConfigured
-        ? null
-        : getSmsProviderStatusMessage(),
+      error_message: provider.isConfigured ? null : unavailableMessage,
     })
     .select("id, status")
     .single();
@@ -174,68 +200,74 @@ export async function confirmBroadcastAction(
     };
   }
 
-  const recipientRows = recipients.map((recipient) => ({
-    broadcast_id: broadcast.id,
-    contact_id: recipient.id,
-    phone_normalized: recipient.phone_normalized,
-    contact_name: recipient.name,
-    status: provider.isConfigured ? ("PENDING" as const) : ("SKIPPED" as const),
-    error_message: provider.isConfigured ? null : getSmsProviderStatusMessage(),
-  }));
-
-  const { error: recipientsError } = await supabase
+  const { data: recipientRows, error: recipientsError } = await supabase
     .from("sms_broadcast_recipients")
-    .insert(recipientRows);
+    .insert(
+      recipients.map((recipient: BroadcastRecipient) => ({
+        broadcast_id: broadcast.id,
+        contact_id: null,
+        telepastor_id: recipient.telepastorId,
+        phone_normalized: recipient.phone_normalized,
+        contact_name: recipient.name,
+        status: provider.isConfigured ? ("PENDING" as const) : ("SKIPPED" as const),
+        error_message: provider.isConfigured ? null : unavailableMessage,
+      })),
+    )
+    .select("id, phone_normalized");
 
-  if (recipientsError) {
+  if (recipientsError || !recipientRows) {
     await supabase.from("sms_broadcasts").delete().eq("id", broadcast.id);
-    return { success: false, error: toActionErrorMessage(recipientsError, "Failed to save recipients.") };
+    return {
+      success: false,
+      error: toActionErrorMessage(recipientsError, "Failed to save recipients."),
+    };
   }
+
+  // Phone numbers are unique within a broadcast (duplicates are removed).
+  const rowIdByPhone = new Map(
+    recipientRows.map((row) => [row.phone_normalized, row.id]),
+  );
+
+  const auditBase = {
+    actorId: session.telepastor.id,
+    action: AUDIT_ACTIONS.SMS_BROADCAST_INITIATED,
+    entityType: "sms_broadcast",
+    entityId: broadcast.id,
+  };
 
   if (!provider.isConfigured) {
     await supabase
       .from("sms_broadcasts")
-      .update({
-        failed_count: 0,
-        pending_count: 0,
-        completed_at: now,
-      })
+      .update({ failed_count: 0, pending_count: 0, completed_at: now })
       .eq("id", broadcast.id);
 
     revalidatePath("/broadcasts");
     revalidatePath(`/broadcasts/${broadcast.id}`);
 
     await recordAuditEvent({
-      actorId: session.telepastor.id,
-      action: AUDIT_ACTIONS.SMS_BROADCAST_INITIATED,
-      entityType: "sms_broadcast",
-      entityId: broadcast.id,
+      ...auditBase,
       metadata: {
         status: "UNAVAILABLE",
         recipientCount: recipients.length,
-        scope: parsed.data.scope,
+        audience: input.audience,
         providerConfigured: false,
       },
     });
 
     return {
       success: true,
-      data: {
-        broadcastId: broadcast.id,
-        status: "UNAVAILABLE",
-      },
+      data: { broadcastId: broadcast.id, status: "UNAVAILABLE" },
     };
   }
 
   try {
     const bulkResult = await provider.sendBulk({
-      messages: recipients.map((recipient) => ({
+      messages: recipients.map((recipient, index) => ({
         to: recipient.phone_normalized,
-        body: personalizeBroadcastMessage(parsed.data.message, {
-          name: recipient.name,
-          campaignName: recipient.campaign_name,
-        }),
-        metadata: { contactId: recipient.id },
+        body: bodies[index]!,
+        metadata: recipient.telepastorId
+          ? { telepastorId: recipient.telepastorId }
+          : undefined,
       })),
     });
 
@@ -245,20 +277,20 @@ export async function confirmBroadcastAction(
 
     const recipientUpdates = bulkResult.results.map((result, index) => {
       const recipient = recipients[index];
-      if (!recipient) return null;
+      const rowId = recipient
+        ? rowIdByPhone.get(recipient.phone_normalized)
+        : undefined;
+      if (!rowId) return null;
 
-      let recipientStatus: "SENT" | "DELIVERED" | "FAILED" | "PENDING" = "PENDING";
-      if (result.success) {
-        if (result.status === "delivered") {
-          recipientStatus = "DELIVERED";
-          deliveredCount += 1;
-        } else {
-          recipientStatus = "SENT";
-          pendingCount += 1;
-        }
-      } else {
+      let recipientStatus: "SENT" | "DELIVERED" | "FAILED" = "SENT";
+      if (!result.success) {
         recipientStatus = "FAILED";
         failedCount += 1;
+      } else if (result.status === "delivered") {
+        recipientStatus = "DELIVERED";
+        deliveredCount += 1;
+      } else {
+        pendingCount += 1;
       }
 
       return supabase
@@ -270,8 +302,7 @@ export async function confirmBroadcastAction(
           sent_at: result.success ? now : null,
           delivered_at: result.status === "delivered" ? now : null,
         })
-        .eq("broadcast_id", broadcast.id)
-        .eq("contact_id", recipient.id);
+        .eq("id", rowId);
     });
 
     await Promise.all(recipientUpdates.filter(Boolean));
@@ -295,14 +326,11 @@ export async function confirmBroadcastAction(
     revalidatePath(`/broadcasts/${broadcast.id}`);
 
     await recordAuditEvent({
-      actorId: session.telepastor.id,
-      action: AUDIT_ACTIONS.SMS_BROADCAST_INITIATED,
-      entityType: "sms_broadcast",
-      entityId: broadcast.id,
+      ...auditBase,
       metadata: {
         status: finalStatus,
         recipientCount: recipients.length,
-        scope: parsed.data.scope,
+        audience: input.audience,
         provider: provider.name,
         deliveredCount,
         failedCount,
@@ -312,10 +340,7 @@ export async function confirmBroadcastAction(
 
     return {
       success: true,
-      data: {
-        broadcastId: broadcast.id,
-        status: finalStatus,
-      },
+      data: { broadcastId: broadcast.id, status: finalStatus },
     };
   } catch (error) {
     const message =
@@ -338,10 +363,7 @@ export async function confirmBroadcastAction(
 
     await supabase
       .from("sms_broadcast_recipients")
-      .update({
-        status: "FAILED",
-        error_message: message,
-      })
+      .update({ status: "FAILED", error_message: message })
       .eq("broadcast_id", broadcast.id);
 
     revalidatePath("/broadcasts");

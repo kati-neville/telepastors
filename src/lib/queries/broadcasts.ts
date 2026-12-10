@@ -1,7 +1,7 @@
 import { formatStoredScopeContext } from "@/lib/broadcasts/labels";
 import { createClient } from "@/lib/supabase/server";
 import type {
-  BroadcastRecipientScope,
+  BroadcastAudience,
   SmsBroadcast,
   SmsBroadcastDetail,
   SmsBroadcastSummary,
@@ -177,21 +177,10 @@ export async function fetchDefaultWhatsAppTemplate(): Promise<WhatsAppMessageTem
 }
 
 export function buildScopeConfig(input: {
-  scope: BroadcastRecipientScope;
-  campaignId?: string;
-  governorId?: string;
-  leaderId?: string;
-  telepastorId?: string;
-  response?: string;
-  contactIds?: string[];
+  audience: BroadcastAudience;
+  phones?: string[];
 }) {
-  return {
-    scope: input.scope,
-    campaignId: input.campaignId ?? null,
-    governorId: input.governorId ?? null,
-    leaderId: input.leaderId ?? null,
-    telepastorId: input.telepastorId ?? null,
-    response: input.response ?? null,
-    contactIds: input.contactIds ?? [],
-  };
+  return input.phones?.length
+    ? { scope: input.audience, phones: input.phones }
+    : { scope: input.audience };
 }

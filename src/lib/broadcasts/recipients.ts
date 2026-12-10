@@ -1,22 +1,51 @@
+import { parseManualNumbers } from "@/lib/broadcasts/manual-numbers";
+import { fetchActiveCampaign } from "@/lib/campaigns/active-campaign";
 import { createClient } from "@/lib/supabase/server";
-import { getGovernorIdForTelepastor } from "@/lib/auth/roles";
-import type { BroadcastComposerValues } from "@/lib/validations/broadcasts";
-import type { CallResponse, TelepastorSummary } from "@/types/domain";
+import { tryGetTelepastorPhoneNormalized } from "@/lib/telepastors/phone";
+import type { BroadcastAudience, MinistryRole } from "@/types/domain";
 
 export type BroadcastRecipient = {
-  id: string;
-  name: string;
-  phone: string;
+  /** Null for a typed-in number that doesn't belong to a member. */
+  telepastorId: string | null;
+  /** Null when unknown; `{name}` is then left out of the message. */
+  name: string | null;
+  role: MinistryRole | null;
   phone_normalized: string;
-  campaign_id: string;
-  campaign_name: string;
 };
 
-async function fetchMembers(): Promise<TelepastorSummary[]> {
+export type MemberGroupAudience = Exclude<BroadcastAudience, "MANUAL_NUMBERS">;
+
+export type ResolvedBroadcastRecipients = {
+  recipients: BroadcastRecipient[];
+  /** Members in the audience with no usable phone number. */
+  skippedNoPhone: number;
+  /** Members whose number was already in the list. */
+  skippedDuplicatePhone: number;
+  /** Name of the organization's active campaign, for `{campaign}`. */
+  campaignName: string | null;
+};
+
+const AUDIENCE_ROLES: Record<MemberGroupAudience, MinistryRole[]> = {
+  ALL_GOVERNORS: ["GOVERNOR"],
+  ALL_LEADERS: ["LEADER"],
+  ALL_TELEPASTORS: ["TELEPASTOR"],
+  ALL_MEMBERS: ["SUPER_ADMIN", "GOVERNOR", "LEADER", "TELEPASTOR"],
+};
+
+type MemberRow = {
+  id: string;
+  name: string;
+  role: MinistryRole;
+  phone: string;
+  phone_normalized: string | null;
+};
+
+async function fetchActiveMembers(organizationId: string): Promise<MemberRow[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("telepastors")
-    .select("id, name, role, governor_id, leader_id, is_active")
+    .select("id, name, role, phone, phone_normalized")
+    .eq("organization_id", organizationId)
     .eq("is_active", true)
     .order("name");
 
@@ -24,193 +53,107 @@ async function fetchMembers(): Promise<TelepastorSummary[]> {
   return data ?? [];
 }
 
-function getOrgMemberIds(
-  members: TelepastorSummary[],
-  rootMemberId: string,
-  mode: "GOVERNOR_ORG" | "LEADER_ORG",
-) {
-  const memberById = new Map(members.map((member) => [member.id, member]));
+/** Pure selection logic, exported for tests. */
+export function selectAudienceRecipients(
+  members: MemberRow[],
+  audience: MemberGroupAudience,
+  senderId: string,
+): Omit<ResolvedBroadcastRecipients, "campaignName"> {
+  const roles = new Set(AUDIENCE_ROLES[audience]);
+  const seenPhones = new Set<string>();
+  const recipients: BroadcastRecipient[] = [];
+  let skippedNoPhone = 0;
+  let skippedDuplicatePhone = 0;
 
-  if (mode === "LEADER_ORG") {
-    return members
-      .filter(
-        (member) =>
-          member.id === rootMemberId ||
-          (member.role === "TELEPASTOR" && member.leader_id === rootMemberId),
-      )
-      .map((member) => member.id);
+  for (const member of members) {
+    if (member.id === senderId || !roles.has(member.role)) continue;
+
+    const phone =
+      member.phone_normalized ?? tryGetTelepastorPhoneNormalized(member.phone);
+    if (!phone) {
+      skippedNoPhone += 1;
+      continue;
+    }
+    if (seenPhones.has(phone)) {
+      skippedDuplicatePhone += 1;
+      continue;
+    }
+
+    seenPhones.add(phone);
+    recipients.push({
+      telepastorId: member.id,
+      name: member.name,
+      role: member.role,
+      phone_normalized: phone,
+    });
   }
 
-  return members
-    .filter((member) => {
-      if (member.id === rootMemberId) return true;
-      if (member.role === "LEADER" && member.governor_id === rootMemberId) {
-        return true;
-      }
-      if (member.role === "TELEPASTOR") {
-        const leader = member.leader_id
-          ? memberById.get(member.leader_id)
-          : null;
-        return getGovernorIdForTelepastor(member, leader) === rootMemberId;
-      }
-      return false;
-    })
-    .map((member) => member.id);
+  return { recipients, skippedNoPhone, skippedDuplicatePhone };
 }
 
-function getAllOrgAssigneeIds(
-  members: TelepastorSummary[],
-  mode: "GOVERNOR_ORG" | "LEADER_ORG",
-): string[] {
-  const roots = members.filter((member) =>
-    mode === "GOVERNOR_ORG"
-      ? member.role === "GOVERNOR"
-      : member.role === "LEADER",
-  );
-
-  const assigneeIds = new Set<string>();
-
-  for (const root of roots) {
-    for (const memberId of getOrgMemberIds(members, root.id, mode)) {
-      assigneeIds.add(memberId);
-    }
+/** Typed-in numbers; a number that belongs to an active member gets their name. */
+export function selectManualRecipients(
+  members: MemberRow[],
+  phoneNumbers: string,
+): Omit<ResolvedBroadcastRecipients, "campaignName"> {
+  const parsed = parseManualNumbers(phoneNumbers);
+  const memberByPhone = new Map<string, MemberRow>();
+  for (const member of members) {
+    const phone =
+      member.phone_normalized ?? tryGetTelepastorPhoneNormalized(member.phone);
+    if (phone && !memberByPhone.has(phone)) memberByPhone.set(phone, member);
   }
-
-  return [...assigneeIds];
-}
-
-async function enrichContacts(
-  contacts: Array<{
-    id: string;
-    name: string;
-    phone: string;
-    phone_normalized: string;
-    campaign_id: string;
-  }>,
-): Promise<BroadcastRecipient[]> {
-  if (contacts.length === 0) return [];
-
-  const supabase = await createClient();
-  const campaignIds = [...new Set(contacts.map((contact) => contact.campaign_id))];
-  const { data: campaigns } = await supabase
-    .from("campaigns")
-    .select("id, name")
-    .in("id", campaignIds);
-
-  const campaignMap = new Map(
-    (campaigns ?? []).map((campaign) => [campaign.id, campaign.name]),
-  );
-
-  return contacts.map((contact) => ({
-    ...contact,
-    campaign_name: campaignMap.get(contact.campaign_id) ?? "Unknown campaign",
-  }));
-}
-
-export async function resolveBroadcastRecipients(
-  input: BroadcastComposerValues,
-): Promise<BroadcastRecipient[]> {
-  const supabase = await createClient();
-  const members = await fetchMembers();
-
-  let query = supabase
-    .from("contacts")
-    .select("id, name, phone, phone_normalized, campaign_id, current_assignee_id, latest_response");
-
-  switch (input.scope) {
-    case "ALL_CONTACTS":
-      if (input.campaignId) {
-        query = query.eq("campaign_id", input.campaignId);
-      }
-      break;
-    case "CAMPAIGN":
-      query = query.eq("campaign_id", input.campaignId!);
-      break;
-    case "SELECTED_CONTACTS":
-      query = query
-        .eq("campaign_id", input.campaignId!)
-        .in("id", input.contactIds ?? []);
-      break;
-    case "GOVERNOR_ORG": {
-      const assigneeIds = input.governorId
-        ? getOrgMemberIds(members, input.governorId, "GOVERNOR_ORG")
-        : getAllOrgAssigneeIds(members, "GOVERNOR_ORG");
-      if (assigneeIds.length === 0) return [];
-      query = query.in("current_assignee_id", assigneeIds);
-      if (input.campaignId) query = query.eq("campaign_id", input.campaignId);
-      break;
-    }
-    case "LEADER_ORG": {
-      const assigneeIds = input.leaderId
-        ? getOrgMemberIds(members, input.leaderId, "LEADER_ORG")
-        : getAllOrgAssigneeIds(members, "LEADER_ORG");
-      if (assigneeIds.length === 0) return [];
-      query = query.in("current_assignee_id", assigneeIds);
-      if (input.campaignId) query = query.eq("campaign_id", input.campaignId);
-      break;
-    }
-    case "TELEPASTOR_ASSIGNMENTS": {
-      if (input.telepastorId) {
-        query = query.eq("current_assignee_id", input.telepastorId);
-      } else {
-        const telepastorIds = members
-          .filter((member) => member.role === "TELEPASTOR")
-          .map((member) => member.id);
-        if (telepastorIds.length === 0) return [];
-        query = query.in("current_assignee_id", telepastorIds);
-      }
-      if (input.campaignId) query = query.eq("campaign_id", input.campaignId);
-      break;
-    }
-    case "RESPONSE_TYPE":
-      query = query
-        .eq("campaign_id", input.campaignId!)
-        .eq("latest_response", input.response as CallResponse);
-      break;
-  }
-
-  const { data, error } = await query.order("name");
-  if (error) throw new Error(error.message);
-
-  const uniqueByPhone = new Map<string, BroadcastRecipient>();
-  const enriched = await enrichContacts(data ?? []);
-
-  for (const contact of enriched) {
-    if (!uniqueByPhone.has(contact.phone_normalized)) {
-      uniqueByPhone.set(contact.phone_normalized, contact);
-    }
-  }
-
-  return [...uniqueByPhone.values()];
-}
-
-export async function fetchCampaignContactOptions(campaignId: string) {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("contacts")
-    .select("id, name, phone, phone_normalized, campaign_id")
-    .eq("campaign_id", campaignId)
-    .order("name");
-
-  if (error) throw new Error(error.message);
-  return enrichContacts(data ?? []);
-}
-
-export async function fetchBroadcastFormOptions() {
-  const supabase = await createClient();
-  const members = await fetchMembers();
-
-  const { data: campaigns, error } = await supabase
-    .from("campaigns")
-    .select("id, name, status")
-    .order("created_at", { ascending: false });
-
-  if (error) throw new Error(error.message);
 
   return {
-    campaigns: campaigns ?? [],
-    governors: members.filter((member) => member.role === "GOVERNOR"),
-    leaders: members.filter((member) => member.role === "LEADER"),
-    telepastors: members.filter((member) => member.role === "TELEPASTOR"),
+    recipients: parsed.valid.map((phone) => {
+      const member = memberByPhone.get(phone);
+      return {
+        telepastorId: member?.id ?? null,
+        name: member?.name ?? null,
+        role: member?.role ?? null,
+        phone_normalized: phone,
+      };
+    }),
+    skippedNoPhone: 0,
+    skippedDuplicatePhone: parsed.duplicates,
+  };
+}
+
+export async function resolveBroadcastRecipients(input: {
+  audience: BroadcastAudience;
+  phoneNumbers?: string;
+  organizationId: string;
+  senderId: string;
+}): Promise<ResolvedBroadcastRecipients> {
+  const [members, activeCampaign] = await Promise.all([
+    fetchActiveMembers(input.organizationId),
+    fetchActiveCampaign(),
+  ]);
+
+  const selected =
+    input.audience === "MANUAL_NUMBERS"
+      ? selectManualRecipients(members, input.phoneNumbers ?? "")
+      : selectAudienceRecipients(members, input.audience, input.senderId);
+
+  return { ...selected, campaignName: activeCampaign?.name ?? null };
+}
+
+export type BroadcastAudienceCounts = Record<MemberGroupAudience, number>;
+
+/** Members per audience (excluding the sender), shown in the composer. */
+export async function fetchBroadcastAudienceCounts(input: {
+  organizationId: string;
+  senderId: string;
+}): Promise<BroadcastAudienceCounts> {
+  const members = await fetchActiveMembers(input.organizationId);
+  const others = members.filter((member) => member.id !== input.senderId);
+  const countRoles = (roles: MinistryRole[]) =>
+    others.filter((member) => roles.includes(member.role)).length;
+
+  return {
+    ALL_MEMBERS: countRoles(AUDIENCE_ROLES.ALL_MEMBERS),
+    ALL_GOVERNORS: countRoles(AUDIENCE_ROLES.ALL_GOVERNORS),
+    ALL_LEADERS: countRoles(AUDIENCE_ROLES.ALL_LEADERS),
+    ALL_TELEPASTORS: countRoles(AUDIENCE_ROLES.ALL_TELEPASTORS),
   };
 }

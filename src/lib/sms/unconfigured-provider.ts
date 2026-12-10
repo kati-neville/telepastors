@@ -24,5 +24,5 @@ export class UnconfiguredSmsProvider implements SmsProvider {
 }
 
 export function getSmsProviderStatusMessage() {
-  return "SMS sending is unavailable. Configure SMS_PROVIDER and provider credentials in your environment.";
+  return "SMS sending is unavailable. A Super Admin needs to set up Sailup in SMS settings.";
 }

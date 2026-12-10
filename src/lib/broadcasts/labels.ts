@@ -2,6 +2,11 @@ import { CALL_RESPONSE_LABELS } from "@/lib/config/calling";
 import type { BroadcastRecipientScope, CallResponse } from "@/types/domain";
 
 export const BROADCAST_SCOPE_LABELS: Record<BroadcastRecipientScope, string> = {
+  ALL_MEMBERS: "Everybody",
+  ALL_GOVERNORS: "All governors",
+  ALL_LEADERS: "All leaders",
+  ALL_TELEPASTORS: "All telepastors",
+  MANUAL_NUMBERS: "Specific numbers",
   ALL_CONTACTS: "All contacts",
   CAMPAIGN: "One campaign",
   SELECTED_CONTACTS: "Selected contacts",
@@ -15,6 +20,12 @@ export const BROADCAST_SCOPE_DESCRIPTIONS: Record<
   BroadcastRecipientScope,
   string
 > = {
+  ALL_MEMBERS:
+    "Every active member: governors, leaders, telepastors and other Super Admins",
+  ALL_GOVERNORS: "Every active governor",
+  ALL_LEADERS: "Every active leader",
+  ALL_TELEPASTORS: "Every active member with the Telepastor role",
+  MANUAL_NUMBERS: "Phone numbers you type in, e.g. to test a message",
   ALL_CONTACTS: "Every contact across all campaigns",
   CAMPAIGN: "All contacts in one campaign",
   SELECTED_CONTACTS: "Pick specific contacts in a campaign",
@@ -25,6 +36,7 @@ export const BROADCAST_SCOPE_DESCRIPTIONS: Record<
 };
 
 type StoredScopeConfig = {
+  phones?: string[];
   governorId?: string | null;
   leaderId?: string | null;
   telepastorId?: string | null;
@@ -67,6 +79,10 @@ export function formatStoredScopeContext(
     const label =
       CALL_RESPONSE_LABELS[config.response as CallResponse] ?? config.response;
     parts.push(`Response: ${label}`);
+  }
+
+  if (config.phones?.length) {
+    parts.push(config.phones.join(", "));
   }
 
   if (config.contactIds?.length) {

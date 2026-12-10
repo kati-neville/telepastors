@@ -1,46 +1,43 @@
 import { z } from "zod";
-import { BROADCAST_RECIPIENT_SCOPES, CALL_RESPONSES } from "@/types/domain";
+import { parseManualNumbers } from "@/lib/broadcasts/manual-numbers";
+import {
+  BROADCAST_AUDIENCES,
+  BROADCAST_RECIPIENT_SCOPES,
+  MANUAL_NUMBERS_MAX,
+} from "@/types/domain";
 
 export type BroadcastRecipientScope = (typeof BROADCAST_RECIPIENT_SCOPES)[number];
 
 export const broadcastComposerSchema = z
   .object({
     message: z.string().trim().min(1, "Message is required.").max(1600),
-    scope: z.enum(BROADCAST_RECIPIENT_SCOPES),
-    campaignId: z.string().uuid().optional(),
-    governorId: z.string().uuid().optional(),
-    leaderId: z.string().uuid().optional(),
-    telepastorId: z.string().uuid().optional(),
-    response: z.enum(CALL_RESPONSES).optional(),
-    contactIds: z.array(z.string().uuid()).optional(),
+    audience: z.enum(BROADCAST_AUDIENCES, {
+      error: "Select a recipient group.",
+    }),
+    /** Comma-separated numbers, used when audience is MANUAL_NUMBERS. */
+    phoneNumbers: z.string().max(2000).optional(),
   })
   .superRefine((values, ctx) => {
-    if (
-      (values.scope === "CAMPAIGN" ||
-        values.scope === "SELECTED_CONTACTS" ||
-        values.scope === "RESPONSE_TYPE") &&
-      !values.campaignId
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Select a campaign for this recipient group.",
-        path: ["campaignId"],
-      });
-    }
+    if (values.audience !== "MANUAL_NUMBERS") return;
 
-    if (values.scope === "SELECTED_CONTACTS" && !values.contactIds?.length) {
+    const parsed = parseManualNumbers(values.phoneNumbers ?? "");
+    if (parsed.invalid.length > 0) {
       ctx.addIssue({
         code: "custom",
-        message: "Select at least one contact.",
-        path: ["contactIds"],
+        path: ["phoneNumbers"],
+        message: `Not a valid phone number: ${parsed.invalid.join(", ")}`,
       });
-    }
-
-    if (values.scope === "RESPONSE_TYPE" && !values.response) {
+    } else if (parsed.valid.length === 0) {
       ctx.addIssue({
         code: "custom",
-        message: "Select a response type.",
-        path: ["response"],
+        path: ["phoneNumbers"],
+        message: "Type at least one phone number.",
+      });
+    } else if (parsed.valid.length > MANUAL_NUMBERS_MAX) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["phoneNumbers"],
+        message: `Type at most ${MANUAL_NUMBERS_MAX} numbers. Use a recipient group for more.`,
       });
     }
   });
