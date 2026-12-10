@@ -35,7 +35,9 @@ export async function updateSession(request: NextRequest) {
   const isPublicRoute =
     isAuthRoute ||
     pathname.startsWith("/auth/callback") ||
-    pathname === "/auth/signout";
+    pathname === "/auth/signout" ||
+    // Cron routes check CRON_SECRET themselves.
+    pathname.startsWith("/api/cron/");
 
   if (!user && !isPublicRoute) {
     const url = request.nextUrl.clone();

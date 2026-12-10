@@ -637,6 +637,69 @@ export type Database = {
           },
         ];
       };
+      sms_automated_messages: {
+        Row: {
+          id: string;
+          organization_id: string;
+          template_key: "BIRTHDAY_WISH" | "BIRTHDAY_ADMIN_ALERT" | "CONTACTS_ASSIGNED";
+          dedupe_key: string;
+          telepastor_id: string | null;
+          phone_normalized: string;
+          body: string;
+          status: "pending" | "sent" | "failed";
+          provider: string | null;
+          provider_message_id: string | null;
+          error_message: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          template_key: "BIRTHDAY_WISH" | "BIRTHDAY_ADMIN_ALERT" | "CONTACTS_ASSIGNED";
+          dedupe_key: string;
+          telepastor_id?: string | null;
+          phone_normalized: string;
+          body: string;
+          status?: "pending" | "sent" | "failed";
+          provider?: string | null;
+          provider_message_id?: string | null;
+          error_message?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          template_key?: "BIRTHDAY_WISH" | "BIRTHDAY_ADMIN_ALERT" | "CONTACTS_ASSIGNED";
+          dedupe_key?: string;
+          telepastor_id?: string | null;
+          phone_normalized?: string;
+          body?: string;
+          status?: "pending" | "sent" | "failed";
+          provider?: string | null;
+          provider_message_id?: string | null;
+          error_message?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "sms_automated_messages_organization_id_fkey";
+            columns: ["organization_id"];
+            isOneToOne: false;
+            referencedRelation: "organizations";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "sms_automated_messages_telepastor_id_fkey";
+            columns: ["telepastor_id"];
+            isOneToOne: false;
+            referencedRelation: "telepastors";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       sms_templates: {
         Row: {
           id: string;

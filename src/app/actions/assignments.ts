@@ -27,6 +27,8 @@ import {
 } from "@/lib/assignments/called-contacts";
 import { markContactsHeldForOwnCalls } from "@/lib/assignments/retain-for-calling";
 import { processDistributionJob } from "@/lib/assignments/process-distribution-job";
+import { getCallListUrl } from "@/lib/app-url";
+import { notifyContactsAssigned } from "@/lib/sms/contacts-assigned";
 import {
 	buildJobUndoUpdateForAssignee,
 	flattenDistributionPlanItems,
@@ -339,6 +341,17 @@ export async function assignContactsAction(
 			contactIds,
 		},
 	});
+
+	const callListUrl = await getCallListUrl();
+	after(() =>
+		notifyContactsAssigned({
+			campaignId,
+			distributionKey: `manual:${crypto.randomUUID()}`,
+			byAssignee: [{ assigneeId, count: assignedCount }],
+			actorId: session.telepastor.id,
+			callListUrl,
+		}),
+	);
 
 	return {
 		success: true,
@@ -856,8 +869,9 @@ export async function startDistributionJobAction(
 		};
 	}
 
+	const callListUrl = await getCallListUrl();
 	after(async () => {
-		await processDistributionJob(job.id);
+		await processDistributionJob(job.id, { callListUrl });
 		revalidateAssignmentPaths(campaignId);
 	});
 
@@ -973,8 +987,9 @@ export async function startHeldContactsDistributionJobAction(
 		};
 	}
 
+	const callListUrl = await getCallListUrl();
 	after(async () => {
-		await processDistributionJob(job.id);
+		await processDistributionJob(job.id, { callListUrl });
 		revalidateAssignmentPaths(campaignId);
 	});
 
