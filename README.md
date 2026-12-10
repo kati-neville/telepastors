@@ -106,6 +106,7 @@ npm run dev
 | `BOOTSTRAP_ADMIN_*` | Bootstrap only | Super Admin credentials |
 | `BOOTSTRAP_ADMIN_ORGANIZATION_NAME` | Bootstrap only | Organization / ministry name for that Super Admin’s workspace |
 | `SMS_SECRETS_KEY` | For SMS | Server-only, 32 random bytes (base64) that encrypt each organization's Sailup API key. Changing it makes saved keys unreadable |
+| `CRON_SECRET` | For birthday SMS | Server-only secret that Vercel Cron sends to `/api/cron/birthday-sms` (daily, 07:00 UTC) |
 | `SAILUP_API_KEY` | Optional | Server-only shared Sailup key, used by any organization that hasn't saved its own key in SMS settings. Organizations without saved settings send live with it |
 | `SAILUP_SENDER_ID` | Optional | Sender ID for organizations that haven't set one (e.g. `Telepastors`) |
 | `APP_URL` | Optional | Public address for links in SMS (`{link}` → `APP_URL/my-calls/list`). If unset: the Vercel production domain, else the address the app is opened on |

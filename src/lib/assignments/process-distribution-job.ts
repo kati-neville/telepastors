@@ -4,6 +4,7 @@ import { countContactsInChunk } from "@/lib/assignments/bulk-distribution-plan";
 import { markContactsHeldForOwnCalls } from "@/lib/assignments/retain-for-calling";
 import { AUDIT_ACTIONS } from "@/lib/audit/types";
 import { recordAuditEvent } from "@/lib/audit/log";
+import { notifyContactsAssigned } from "@/lib/sms/contacts-assigned";
 import { createClient } from "@/lib/supabase/server";
 
 type StoredDistributionPlan = {
@@ -38,7 +39,10 @@ function flattenChunkAssignments(
   );
 }
 
-export async function processDistributionJob(jobId: string) {
+export async function processDistributionJob(
+  jobId: string,
+  options: { callListUrl?: string | null } = {},
+) {
   const supabase = await createClient();
 
   const { data: job, error: loadError } = await supabase
@@ -140,6 +144,14 @@ export async function processDistributionJob(jobId: string) {
         error_message: null,
       })
       .eq("id", jobId);
+
+    await notifyContactsAssigned({
+      campaignId: typedJob.campaign_id,
+      distributionKey: jobId,
+      byAssignee: plan.byAssignee,
+      actorId: typedJob.actor_id,
+      callListUrl: options.callListUrl ?? null,
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Distribution failed unexpectedly.";

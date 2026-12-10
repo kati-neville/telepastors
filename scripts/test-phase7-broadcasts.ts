@@ -9,6 +9,11 @@ import {
 } from "@/lib/broadcasts/labels";
 import { parseManualNumbers } from "@/lib/broadcasts/manual-numbers";
 import {
+  isBirthdayOn,
+  planBirthdaySms,
+  todayInBirthdayTimeZone,
+} from "@/lib/sms/birthday-plan";
+import {
   selectAudienceRecipients,
   selectManualRecipients,
 } from "@/lib/broadcasts/recipients";
@@ -334,6 +339,62 @@ function testManualNumbers() {
   );
 }
 
+function testBirthdayPlan() {
+  assert(isBirthdayOn("1990-12-10", "2026-12-10"), "Birthday matches month and day");
+  assert(!isBirthdayOn("1990-12-11", "2026-12-10"), "Other day does not match");
+  assert(isBirthdayOn("1992-02-29", "2027-02-28"), "29 Feb celebrated on 28 Feb in non-leap years");
+  assert(!isBirthdayOn("1992-02-29", "2028-02-28"), "29 Feb not moved in leap years");
+  assert(isBirthdayOn("1992-02-29", "2028-02-29"), "29 Feb on leap day");
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(todayInBirthdayTimeZone()), "Today is YYYY-MM-DD");
+  assert(
+    todayInBirthdayTimeZone(new Date("2026-12-10T23:30:00Z")) === "2026-12-10",
+    "Accra date is the UTC date",
+  );
+
+  const member = (
+    id: string,
+    role: "SUPER_ADMIN" | "GOVERNOR" | "LEADER" | "TELEPASTOR",
+    dob: string | null,
+    phone: string | null,
+    org = "org1",
+  ) => ({
+    id,
+    organization_id: org,
+    name: `Name ${id}`,
+    role,
+    phone,
+    phone_normalized: null,
+    date_of_birth: dob,
+  });
+
+  const plans = planBirthdaySms(
+    [
+      member("a1", "SUPER_ADMIN", "1980-12-10", "0241111111"),
+      member("a2", "SUPER_ADMIN", null, "0242222222"),
+      member("t1", "TELEPASTOR", "1995-12-10", "0243333333"),
+      member("t2", "TELEPASTOR", "1995-12-10", null),
+      member("t3", "TELEPASTOR", "1995-01-01", "0244444444"),
+      member("x1", "TELEPASTOR", "1995-12-10", "0245555555", "org2"),
+    ],
+    "2026-12-10",
+  );
+  const org1 = plans.find((plan) => plan.organizationId === "org1");
+  const org2 = plans.find((plan) => plan.organizationId === "org2");
+  assert(org1?.birthdays.length === 3, "Three birthdays in org1");
+  assert(org1?.wishes.length === 2, "Wishes only to celebrants with a phone");
+  // a1 (admin) gets alerts for t1, t2; a2 gets alerts for a1, t1, t2.
+  assert(org1?.adminAlerts.length === 5, "Admins alerted, but not about themselves");
+  assert(
+    org1?.wishes[0]?.dedupeKey === "birthday-wish:2026-12-10:a1",
+    "Wish dedupe key is per member per day",
+  );
+  assert(org2?.adminAlerts.length === 0, "No Super Admin, no alerts");
+  assert(
+    org1?.adminAlerts.every((alert) => alert.values.role) ?? false,
+    "Alert includes the role",
+  );
+}
+
 function testSmsTemplates() {
   for (const key of SMS_TEMPLATE_KEYS) {
     const definition = SMS_TEMPLATE_DEFINITIONS[key];
@@ -367,6 +428,7 @@ async function main() {
   testAudienceSelection();
   testSmsTemplates();
   testManualNumbers();
+  testBirthdayPlan();
   testMessagePreviewAndUnits();
   testProviderAbstraction();
   await testMissingProviderBehavior();
