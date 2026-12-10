@@ -3,21 +3,20 @@ import { requireBroadcastsAccess } from "@/app/actions/broadcasts";
 import { BroadcastComposer } from "@/components/broadcasts/broadcast-composer";
 import { BroadcastHistoryPanel } from "@/components/broadcasts/broadcast-history-panel";
 import { Button } from "@/components/ui/button";
-import { fetchBroadcastFormOptions } from "@/lib/broadcasts/recipients";
-import {
-  getConfiguredProviderName,
-  isSmsProviderConfigured,
-} from "@/lib/sms/get-provider";
-import { getSmsProviderStatusMessage } from "@/lib/sms/unconfigured-provider";
+import { fetchBroadcastAudienceCounts } from "@/lib/broadcasts/recipients";
+import { getSmsProviderForOrganization } from "@/lib/sms/get-provider";
 import { fetchSmsBroadcasts } from "@/lib/queries/broadcasts";
 
 export default async function BroadcastsPage() {
-  await requireBroadcastsAccess();
+  const { session } = await requireBroadcastsAccess();
 
-  const [options, broadcasts, providerConfigured] = await Promise.all([
-    fetchBroadcastFormOptions(),
+  const [audienceCounts, broadcasts, provider] = await Promise.all([
+    fetchBroadcastAudienceCounts({
+      organizationId: session.telepastor.organization_id,
+      senderId: session.telepastor.id,
+    }),
     fetchSmsBroadcasts(),
-    Promise.resolve(isSmsProviderConfigured()),
+    getSmsProviderForOrganization(session.telepastor.organization_id),
   ]);
 
   return (
@@ -28,20 +27,28 @@ export default async function BroadcastsPage() {
             Broadcasts
           </h2>
           <p className="text-sm text-muted-foreground">
-            Send SMS broadcasts to campaign contacts and organizations. Preview and
-            confirm before any message is sent.
+            Send SMS broadcasts to governors, leaders and telepastors. Preview
+            and confirm before any message is sent.
           </p>
         </div>
-        <Button variant="outline" render={<Link href="/broadcasts/templates" />}>
-          WhatsApp templates
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" nativeButton={false} render={<Link href="/broadcasts/sms-templates" />}>
+            SMS templates
+          </Button>
+          <Button variant="outline" nativeButton={false} render={<Link href="/broadcasts/settings" />}>
+            SMS settings
+          </Button>
+          <Button variant="outline" nativeButton={false} render={<Link href="/broadcasts/templates" />}>
+            WhatsApp templates
+          </Button>
+        </div>
       </div>
 
       <BroadcastComposer
-        options={options}
-        providerConfigured={providerConfigured}
-        providerName={getConfiguredProviderName()}
-        providerStatusMessage={getSmsProviderStatusMessage()}
+        audienceCounts={audienceCounts}
+        providerMode={provider.mode}
+        providerName={provider.label}
+        providerStatusMessage={provider.statusMessage}
       />
 
       <div className="space-y-3">

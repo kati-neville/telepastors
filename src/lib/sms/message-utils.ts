@@ -4,13 +4,21 @@ export function estimateSmsUnits(message: string, recipientCount: number) {
   return segmentsPerMessage * recipientCount;
 }
 
+/** `{name}` / `{campaign}` are dropped (with one adjoining space) when unknown. */
 export function personalizeBroadcastMessage(
   template: string,
-  contact: { name: string; campaignName?: string | null },
+  recipient: { name: string | null; campaignName?: string | null },
 ) {
-  return template
-    .replaceAll("{name}", contact.name)
-    .replaceAll("{campaign}", contact.campaignName ?? "our upcoming event");
+  const fill = (text: string, token: string, value: string | null | undefined) =>
+    value
+      ? text.replaceAll(token, value)
+      : text.replace(new RegExp(` ?${token.replace(/[{}]/g, "\\$&")}`, "g"), "");
+
+  return fill(
+    fill(template, "{name}", recipient.name),
+    "{campaign}",
+    recipient.campaignName,
+  );
 }
 
 export function buildMessagePreview(

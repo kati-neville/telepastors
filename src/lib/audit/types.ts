@@ -20,6 +20,8 @@ export const AUDIT_ACTIONS = {
 	CONTACTS_DISTRIBUTION_UNDONE: "contacts.distribution_undone",
 	CALL_RESPONSE_RECORDED: "call.response_recorded",
 	SMS_BROADCAST_INITIATED: "sms.broadcast_initiated",
+	SMS_SETTINGS_UPDATED: "sms.settings_updated",
+	SMS_TEMPLATE_SAVED: "sms_template.saved",
 	WHATSAPP_TEMPLATE_SAVED: "whatsapp_template.saved",
 	WHATSAPP_TEMPLATE_DEFAULT_CHANGED: "whatsapp_template.default_changed",
 	PASSWORD_CHANGED: "auth.password_changed",

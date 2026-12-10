@@ -637,6 +637,101 @@ export type Database = {
           },
         ];
       };
+      sms_templates: {
+        Row: {
+          id: string;
+          organization_id: string;
+          template_key: "BIRTHDAY_WISH" | "BIRTHDAY_ADMIN_ALERT" | "CONTACTS_ASSIGNED";
+          body: string;
+          is_enabled: boolean;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          template_key: "BIRTHDAY_WISH" | "BIRTHDAY_ADMIN_ALERT" | "CONTACTS_ASSIGNED";
+          body: string;
+          is_enabled?: boolean;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          template_key?: "BIRTHDAY_WISH" | "BIRTHDAY_ADMIN_ALERT" | "CONTACTS_ASSIGNED";
+          body?: string;
+          is_enabled?: boolean;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "sms_templates_organization_id_fkey";
+            columns: ["organization_id"];
+            isOneToOne: false;
+            referencedRelation: "organizations";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      organization_sms_settings: {
+        Row: {
+          organization_id: string;
+          provider: "sailup";
+          sender_id: string | null;
+          api_key_ciphertext: string | null;
+          api_key_last4: string | null;
+          webhook_secret_ciphertext: string | null;
+          test_mode: boolean;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          organization_id: string;
+          provider?: "sailup";
+          sender_id?: string | null;
+          api_key_ciphertext?: string | null;
+          api_key_last4?: string | null;
+          webhook_secret_ciphertext?: string | null;
+          test_mode?: boolean;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          organization_id?: string;
+          provider?: "sailup";
+          sender_id?: string | null;
+          api_key_ciphertext?: string | null;
+          api_key_last4?: string | null;
+          webhook_secret_ciphertext?: string | null;
+          test_mode?: boolean;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "organization_sms_settings_organization_id_fkey";
+            columns: ["organization_id"];
+            isOneToOne: true;
+            referencedRelation: "organizations";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "organization_sms_settings_updated_by_fkey";
+            columns: ["updated_by"];
+            isOneToOne: false;
+            referencedRelation: "telepastors";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       sms_broadcasts: {
         Row: {
           id: string;
@@ -650,7 +745,12 @@ export type Database = {
             | "GOVERNOR_ORG"
             | "LEADER_ORG"
             | "TELEPASTOR_ASSIGNMENTS"
-            | "RESPONSE_TYPE";
+            | "RESPONSE_TYPE"
+            | "ALL_MEMBERS"
+            | "ALL_GOVERNORS"
+            | "ALL_LEADERS"
+            | "ALL_TELEPASTORS"
+            | "MANUAL_NUMBERS";
           scope_config: Json;
           recipient_count: number;
           estimated_sms_units: number | null;
@@ -678,7 +778,12 @@ export type Database = {
             | "GOVERNOR_ORG"
             | "LEADER_ORG"
             | "TELEPASTOR_ASSIGNMENTS"
-            | "RESPONSE_TYPE";
+            | "RESPONSE_TYPE"
+            | "ALL_MEMBERS"
+            | "ALL_GOVERNORS"
+            | "ALL_LEADERS"
+            | "ALL_TELEPASTORS"
+            | "MANUAL_NUMBERS";
           scope_config?: Json;
           recipient_count?: number;
           estimated_sms_units?: number | null;
@@ -704,7 +809,12 @@ export type Database = {
             | "GOVERNOR_ORG"
             | "LEADER_ORG"
             | "TELEPASTOR_ASSIGNMENTS"
-            | "RESPONSE_TYPE";
+            | "RESPONSE_TYPE"
+            | "ALL_MEMBERS"
+            | "ALL_GOVERNORS"
+            | "ALL_LEADERS"
+            | "ALL_TELEPASTORS"
+            | "MANUAL_NUMBERS";
           scope_config?: Json;
           recipient_count?: number;
           estimated_sms_units?: number | null;
@@ -742,6 +852,7 @@ export type Database = {
           id: string;
           broadcast_id: string;
           contact_id: string | null;
+          telepastor_id: string | null;
           phone_normalized: string;
           contact_name: string | null;
           status: "PENDING" | "SENT" | "DELIVERED" | "FAILED" | "SKIPPED";
@@ -754,6 +865,7 @@ export type Database = {
           id?: string;
           broadcast_id: string;
           contact_id?: string | null;
+          telepastor_id?: string | null;
           phone_normalized: string;
           contact_name?: string | null;
           status?: "PENDING" | "SENT" | "DELIVERED" | "FAILED" | "SKIPPED";
@@ -766,6 +878,7 @@ export type Database = {
           id?: string;
           broadcast_id?: string;
           contact_id?: string | null;
+          telepastor_id?: string | null;
           phone_normalized?: string;
           contact_name?: string | null;
           status?: "PENDING" | "SENT" | "DELIVERED" | "FAILED" | "SKIPPED";
@@ -1159,7 +1272,12 @@ export type Database = {
         | "GOVERNOR_ORG"
         | "LEADER_ORG"
         | "TELEPASTOR_ASSIGNMENTS"
-        | "RESPONSE_TYPE";
+        | "RESPONSE_TYPE"
+            | "ALL_MEMBERS"
+            | "ALL_GOVERNORS"
+            | "ALL_LEADERS"
+            | "ALL_TELEPASTORS"
+            | "MANUAL_NUMBERS";
     };
     CompositeTypes: Record<string, never>;
   };

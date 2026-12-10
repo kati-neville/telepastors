@@ -68,6 +68,7 @@ export default async function BroadcastDetailPage({
             variant="ghost"
             size="sm"
             className="mb-2 px-0"
+            nativeButton={false}
             render={<Link href="/broadcasts" />}
           >
             Back to broadcasts
@@ -168,7 +169,7 @@ export default async function BroadcastDetailPage({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Contact</TableHead>
+                <TableHead>Recipient</TableHead>
                 <TableHead>Phone</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Notes</TableHead>

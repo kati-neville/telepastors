@@ -3,9 +3,25 @@ import {
   canSendSmsBroadcasts,
   canViewWhatsAppTemplates,
 } from "@/lib/auth/broadcasts";
-import { formatStoredScopeContext } from "@/lib/broadcasts/labels";
+import {
+  BROADCAST_SCOPE_LABELS,
+  formatStoredScopeContext,
+} from "@/lib/broadcasts/labels";
+import { parseManualNumbers } from "@/lib/broadcasts/manual-numbers";
+import {
+  selectAudienceRecipients,
+  selectManualRecipients,
+} from "@/lib/broadcasts/recipients";
 import { buildScopeConfig } from "@/lib/queries/broadcasts";
-import { getConfiguredProviderName, getSmsProvider } from "@/lib/sms/get-provider";
+import { mapSailupDeliveryStatus } from "@/lib/sms/providers/sailup";
+import { TestModeSmsProvider } from "@/lib/sms/providers/test-mode";
+import {
+  findUnknownPlaceholders,
+  renderSmsTemplate,
+  renderSmsTemplateSample,
+  SMS_TEMPLATE_DEFINITIONS,
+  SMS_TEMPLATE_KEYS,
+} from "@/lib/sms/templates";
 import {
   buildMessagePreview,
   estimateSmsUnits,
@@ -14,7 +30,7 @@ import {
 import { SmsProviderNotConfiguredError } from "@/lib/sms/types";
 import { UnconfiguredSmsProvider } from "@/lib/sms/unconfigured-provider";
 import { broadcastComposerSchema } from "@/lib/validations/broadcasts";
-import type { Telepastor } from "@/types/domain";
+import { BROADCAST_AUDIENCES, type Telepastor } from "@/types/domain";
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -87,53 +103,63 @@ function testBroadcastPermissions() {
 }
 
 function testRecipientSelectionValidation() {
-  const campaignId = "11111111-1111-4111-8111-111111111111";
-  const contactId = "22222222-2222-4222-8222-222222222222";
-  const governorId = "33333333-3333-4333-8333-333333333333";
+  for (const audience of BROADCAST_AUDIENCES) {
+    if (audience === "MANUAL_NUMBERS") continue; // covered by testManualNumbers
+    const result = broadcastComposerSchema.safeParse({
+      message: "Hello {name}",
+      audience,
+    });
+    assert(result.success, `${audience} validates`);
+  }
 
-  const campaignResult = broadcastComposerSchema.safeParse({
-    message: "Hello {name}",
-    scope: "CAMPAIGN",
-    campaignId,
-  });
-  assert(campaignResult.success, "Campaign scope validates with campaign");
-
-  const missingCampaign = broadcastComposerSchema.safeParse({
+  const retired = broadcastComposerSchema.safeParse({
     message: "Hello",
-    scope: "CAMPAIGN",
+    audience: "CAMPAIGN",
   });
-  assert(!missingCampaign.success, "Campaign scope requires campaign");
+  assert(!retired.success, "Retired contact scopes are rejected");
 
-  const selectedContacts = broadcastComposerSchema.safeParse({
-    message: "Hello",
-    scope: "SELECTED_CONTACTS",
-    campaignId,
-    contactIds: [contactId],
+  const missingMessage = broadcastComposerSchema.safeParse({
+    message: "   ",
+    audience: "ALL_MEMBERS",
   });
-  assert(selectedContacts.success, "Selected contacts validates");
+  assert(!missingMessage.success, "Message is required");
+}
 
-  const missingContacts = broadcastComposerSchema.safeParse({
-    message: "Hello",
-    scope: "SELECTED_CONTACTS",
-    campaignId,
-    contactIds: [],
-  });
-  assert(!missingContacts.success, "Selected contacts requires at least one");
+function testAudienceSelection() {
+  const members = [
+    { id: "sa", name: "Admin", role: "SUPER_ADMIN" as const, phone: "0240000001", phone_normalized: "+233240000001" },
+    { id: "sa2", name: "Admin Two", role: "SUPER_ADMIN" as const, phone: "0240000002", phone_normalized: "+233240000002" },
+    { id: "g1", name: "Gov", role: "GOVERNOR" as const, phone: "0240000003", phone_normalized: "+233240000003" },
+    { id: "l1", name: "Lead", role: "LEADER" as const, phone: "0240000004", phone_normalized: "+233240000004" },
+    { id: "t1", name: "Tele One", role: "TELEPASTOR" as const, phone: "0240000005", phone_normalized: "+233240000005" },
+    { id: "t2", name: "Tele Two", role: "TELEPASTOR" as const, phone: "0240000005", phone_normalized: "+233240000005" },
+    { id: "t3", name: "Tele Three", role: "TELEPASTOR" as const, phone: "not a phone", phone_normalized: null },
+    { id: "t4", name: "Tele Four", role: "TELEPASTOR" as const, phone: "0240000006", phone_normalized: null },
+  ];
 
-  const governorOrg = broadcastComposerSchema.safeParse({
-    message: "Hello",
-    scope: "GOVERNOR_ORG",
-    governorId,
-  });
-  assert(governorOrg.success, "Governor org validates");
+  const governors = selectAudienceRecipients(members, "ALL_GOVERNORS", "sa");
+  assert(governors.recipients.map((r) => r.telepastorId).join() === "g1", "All governors");
 
-  const responseType = broadcastComposerSchema.safeParse({
-    message: "Hello",
-    scope: "RESPONSE_TYPE",
-    campaignId,
-    response: "COMING",
-  });
-  assert(responseType.success, "Response type validates");
+  const leaders = selectAudienceRecipients(members, "ALL_LEADERS", "sa");
+  assert(leaders.recipients.map((r) => r.telepastorId).join() === "l1", "All leaders");
+
+  const telepastors = selectAudienceRecipients(members, "ALL_TELEPASTORS", "sa");
+  assert(
+    telepastors.recipients.map((r) => r.telepastorId).join() === "t1,t4",
+    "All telepastors: duplicate number and bad phone left out, raw phone normalized",
+  );
+  assert(telepastors.skippedDuplicatePhone === 1, "Duplicate phone counted");
+  assert(telepastors.skippedNoPhone === 1, "Missing phone counted");
+  assert(
+    telepastors.recipients[1]?.phone_normalized === "+233240000006",
+    "Phone normalized when phone_normalized is empty",
+  );
+
+  const everybody = selectAudienceRecipients(members, "ALL_MEMBERS", "sa");
+  const everybodyIds = everybody.recipients.map((r) => r.telepastorId);
+  assert(!everybodyIds.includes("sa"), "Everybody leaves out the sender");
+  assert(everybodyIds.includes("sa2"), "Everybody includes other Super Admins");
+  assert(everybodyIds.length === 5, "Everybody covers every role");
 }
 
 function testMessagePreviewAndUnits() {
@@ -151,6 +177,12 @@ function testMessagePreviewAndUnits() {
   });
   assert(personalized.includes("Kofi"), "Personalization replaces name");
 
+  const noCampaign = personalizeBroadcastMessage("Hi {name}, about {campaign} today", {
+    name: "Esi",
+    campaignName: null,
+  });
+  assert(noCampaign === "Hi Esi, about today", "{campaign} dropped when none is active");
+
   const shortUnits = estimateSmsUnits("Hello world", 10);
   assert(shortUnits === 10, "Single-segment SMS units");
 
@@ -164,18 +196,35 @@ function testProviderAbstraction() {
   assert(!provider.isConfigured, "Unconfigured provider reports not configured");
   assert(provider.name === "unconfigured", "Unconfigured provider name");
 
-  const activeProvider = getSmsProvider();
-  assert(typeof activeProvider.send === "function", "Provider exposes send");
-  assert(typeof activeProvider.sendBulk === "function", "Provider exposes sendBulk");
+  const testProvider = new TestModeSmsProvider("Telepastors");
+  assert(testProvider.isConfigured, "Test-mode provider reports configured");
+  assert(typeof testProvider.send === "function", "Provider exposes send");
+  assert(typeof testProvider.sendBulk === "function", "Provider exposes sendBulk");
   assert(
-    typeof activeProvider.getDeliveryStatus === "function",
+    typeof testProvider.getDeliveryStatus === "function",
     "Provider exposes getDeliveryStatus",
   );
 
-  if (!process.env.SMS_PROVIDER) {
-    assert(!activeProvider.isConfigured, "Default env has unconfigured provider");
-    assert(getConfiguredProviderName() === null, "No configured provider name");
-  }
+  assert(mapSailupDeliveryStatus("pending") === "sent", "Sailup pending maps to sent");
+  assert(mapSailupDeliveryStatus("delivered") === "delivered", "Sailup delivered");
+  assert(mapSailupDeliveryStatus("expired") === "failed", "Sailup expired maps to failed");
+  assert(mapSailupDeliveryStatus("rejected") === "failed", "Sailup rejected maps to failed");
+}
+
+async function testTestModeProvider() {
+  const provider = new TestModeSmsProvider("Telepastors");
+  const { results } = await provider.sendBulk({
+    messages: [
+      { to: "+233200000001", body: "Hello A" },
+      { to: "+233200000002", body: "Hello B" },
+    ],
+  });
+  assert(results.length === 2, "Test-mode sendBulk returns one result per message");
+  assert(results.every((result) => result.success), "Test-mode sends succeed");
+  assert(
+    results.every((result) => result.messageId?.startsWith("test-")),
+    "Test-mode message ids are marked as test",
+  );
 }
 
 async function testMissingProviderBehavior() {
@@ -205,15 +254,16 @@ async function testMissingProviderBehavior() {
 }
 
 function testBroadcastHistoryShape() {
-  const scopeConfig = buildScopeConfig({
-    scope: "RESPONSE_TYPE",
-    campaignId: "11111111-1111-4111-8111-111111111111",
-    response: "COMING",
-  });
-
-  assert(scopeConfig.scope === "RESPONSE_TYPE", "Scope config stores scope");
-  assert(scopeConfig.response === "COMING", "Scope config stores response");
-  assert(Array.isArray(scopeConfig.contactIds), "Scope config includes contactIds");
+  const scopeConfig = buildScopeConfig({ audience: "ALL_LEADERS" });
+  assert(scopeConfig.scope === "ALL_LEADERS", "Scope config stores audience");
+  assert(
+    BROADCAST_SCOPE_LABELS.ALL_MEMBERS === "Everybody",
+    "Everybody label",
+  );
+  assert(
+    Boolean(BROADCAST_SCOPE_LABELS.RESPONSE_TYPE),
+    "Retired scopes keep labels for history",
+  );
 }
 
 function testStoredScopeContextLabels() {
@@ -231,12 +281,96 @@ function testStoredScopeContextLabels() {
   assert(Boolean(label?.includes("2 selected contact")), "Selected contact count shown");
 }
 
+function testManualNumbers() {
+  const parsed = parseManualNumbers("0241234567, +233501234567;0241234567\n233 20 123 4567, abc");
+  assert(
+    parsed.valid.join() === "+233241234567,+233501234567,+233201234567",
+    "Typed numbers are normalized, in order",
+  );
+  assert(parsed.duplicates === 1, "Repeated number counted once");
+  assert(parsed.invalid.join() === "abc", "Invalid entry reported");
+
+  assert(
+    broadcastComposerSchema.safeParse({
+      message: "Hi",
+      audience: "MANUAL_NUMBERS",
+      phoneNumbers: "0241234567",
+    }).success,
+    "One typed number validates",
+  );
+  assert(
+    !broadcastComposerSchema.safeParse({
+      message: "Hi",
+      audience: "MANUAL_NUMBERS",
+      phoneNumbers: "0241234567, 12",
+    }).success,
+    "Invalid typed number rejected",
+  );
+  assert(
+    !broadcastComposerSchema.safeParse({ message: "Hi", audience: "MANUAL_NUMBERS" })
+      .success,
+    "Typed numbers required",
+  );
+  assert(
+    !broadcastComposerSchema.safeParse({
+      message: "Hi",
+      audience: "MANUAL_NUMBERS",
+      phoneNumbers: Array.from({ length: 21 }, (_, i) => `02400000${String(i).padStart(2, "0")}`).join(","),
+    }).success,
+    "More than 20 typed numbers rejected",
+  );
+
+  const members = [
+    { id: "t1", name: "Tele One", role: "TELEPASTOR" as const, phone: "0241234567", phone_normalized: "+233241234567" },
+  ];
+  const manual = selectManualRecipients(members, "0241234567, 0509999999");
+  assert(manual.recipients[0]?.name === "Tele One", "Member number gets member name");
+  assert(manual.recipients[0]?.telepastorId === "t1", "Member number linked to member");
+  assert(manual.recipients[1]?.name === null, "Unknown number has no name");
+
+  assert(
+    personalizeBroadcastMessage("Hello {name}, test.", { name: null }) === "Hello, test.",
+    "{name} dropped for unknown numbers",
+  );
+}
+
+function testSmsTemplates() {
+  for (const key of SMS_TEMPLATE_KEYS) {
+    const definition = SMS_TEMPLATE_DEFINITIONS[key];
+    assert(
+      findUnknownPlaceholders(key, definition.defaultBody).length === 0,
+      `${key} default only uses its own placeholders`,
+    );
+    assert(
+      !renderSmsTemplateSample(key, definition.defaultBody).includes("{"),
+      `${key} sample fills every placeholder`,
+    );
+  }
+
+  assert(
+    findUnknownPlaceholders("BIRTHDAY_WISH", "Hi {name} {count} {nmae}").join() ===
+      "{count},{nmae}",
+    "Unknown placeholders are reported",
+  );
+
+  const assigned = renderSmsTemplate(
+    SMS_TEMPLATE_DEFINITIONS.CONTACTS_ASSIGNED.defaultBody,
+    { name: "Kofi", count: 45, campaign: "Sunday Service", link: null },
+  );
+  assert(assigned.includes("45 new contacts for Sunday Service"), "Assignment values filled");
+  assert(!assigned.includes("{link}") && !assigned.includes(":  "), "Missing link dropped cleanly");
+}
+
 async function main() {
   testBroadcastPermissions();
   testRecipientSelectionValidation();
+  testAudienceSelection();
+  testSmsTemplates();
+  testManualNumbers();
   testMessagePreviewAndUnits();
   testProviderAbstraction();
   await testMissingProviderBehavior();
+  await testTestModeProvider();
   testBroadcastHistoryShape();
   testStoredScopeContextLabels();
   console.log("Phase 7 broadcast tests passed.");
