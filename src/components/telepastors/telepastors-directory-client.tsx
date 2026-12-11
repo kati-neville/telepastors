@@ -26,6 +26,7 @@ import type {
 type TelepastorsDirectoryClientProps = {
 	telepastors: TelepastorDirectoryEntry[];
 	counts: TelepastorDirectoryCounts;
+	activeCampaignName: string | null;
 	viewerRole: MinistryRole;
 	governors: TelepastorSummary[];
 	leaders: TelepastorSummary[];
@@ -36,6 +37,7 @@ type TelepastorsDirectoryClientProps = {
 export function TelepastorsDirectoryClient({
 	telepastors,
 	counts,
+	activeCampaignName,
 	viewerRole,
 	governors,
 	leaders,
@@ -60,6 +62,18 @@ export function TelepastorsDirectoryClient({
 					</h2>
 					<p className="text-sm text-muted-foreground">
 						Manage ministry members, roles, and organizational placement.
+					</p>
+					<p className="text-sm text-muted-foreground">
+						{activeCampaignName ? (
+							<>
+								Contact counts are for the active campaign:{" "}
+								<span className="font-medium text-foreground">
+									{activeCampaignName}
+								</span>
+							</>
+						) : (
+							"No active campaign, so contact counts show 0."
+						)}
 					</p>
 				</div>
 
