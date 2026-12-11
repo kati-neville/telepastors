@@ -3,12 +3,31 @@ import { requireBroadcastsAccess } from "@/app/actions/broadcasts";
 import { BroadcastComposer } from "@/components/broadcasts/broadcast-composer";
 import { BroadcastHistoryPanel } from "@/components/broadcasts/broadcast-history-panel";
 import { Button } from "@/components/ui/button";
+import { buildBroadcastDraft } from "@/lib/broadcasts/draft";
 import { fetchBroadcastAudienceCounts } from "@/lib/broadcasts/recipients";
 import { getSmsProviderForOrganization } from "@/lib/sms/get-provider";
-import { fetchSmsBroadcasts } from "@/lib/queries/broadcasts";
+import {
+  fetchSmsBroadcastById,
+  fetchSmsBroadcasts,
+} from "@/lib/queries/broadcasts";
 
-export default async function BroadcastsPage() {
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type BroadcastsPageProps = {
+  searchParams: Promise<{ from?: string | string[]; only?: string | string[] }>;
+};
+
+export default async function BroadcastsPage({
+  searchParams,
+}: BroadcastsPageProps) {
   const { session } = await requireBroadcastsAccess();
+  const { from, only } = await searchParams;
+  const sourceId = typeof from === "string" && UUID_PATTERN.test(from) ? from : null;
+  const source = sourceId ? await fetchSmsBroadcastById(sourceId) : null;
+  const initialDraft = source
+    ? buildBroadcastDraft(source, only === "failed" ? "failed" : "all")
+    : null;
 
   const [audienceCounts, broadcasts, provider] = await Promise.all([
     fetchBroadcastAudienceCounts({
@@ -45,6 +64,8 @@ export default async function BroadcastsPage() {
       </div>
 
       <BroadcastComposer
+        key={initialDraft ? `${initialDraft.sourceId}-${only ?? "all"}` : "new"}
+        initialDraft={initialDraft}
         audienceCounts={audienceCounts}
         providerMode={provider.mode}
         providerName={provider.label}

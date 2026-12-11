@@ -19,9 +19,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { RefreshCw, Send } from "lucide-react";
+import { failedRecipientPhones } from "@/lib/broadcasts/draft";
 import { BROADCAST_SCOPE_LABELS } from "@/lib/broadcasts/labels";
 import { fetchSmsBroadcastById } from "@/lib/queries/broadcasts";
-import type { SmsRecipientStatus } from "@/types/domain";
+import { MANUAL_NUMBERS_MAX, type SmsRecipientStatus } from "@/types/domain";
 
 const SCOPE_LABELS = BROADCAST_SCOPE_LABELS;
 
@@ -59,6 +61,9 @@ export default async function BroadcastDetailPage({
   const skippedCount = broadcast.recipients.filter(
     (recipient) => recipient.status === "SKIPPED",
   ).length;
+  const failedPhones = failedRecipientPhones(broadcast);
+  const canResendFailed =
+    failedPhones.length > 0 && failedPhones.length <= MANUAL_NUMBERS_MAX;
 
   return (
     <div className="space-y-6">
@@ -81,7 +86,30 @@ export default async function BroadcastDetailPage({
             {broadcast.created_by_name ? ` by ${broadcast.created_by_name}` : ""}
           </p>
         </div>
-        <BroadcastStatusBadge status={broadcast.status} />
+        <div className="flex flex-col items-start gap-3 sm:items-end">
+          <BroadcastStatusBadge status={broadcast.status} />
+          <div className="flex flex-wrap gap-2">
+            {canResendFailed ? (
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={
+                  <Link href={`/broadcasts?from=${broadcast.id}&only=failed#composer`} />
+                }
+              >
+                <RefreshCw />
+                Resend to failed ({failedPhones.length})
+              </Button>
+            ) : null}
+            <Button
+              nativeButton={false}
+              render={<Link href={`/broadcasts?from=${broadcast.id}#composer`} />}
+            >
+              <Send />
+              Send again
+            </Button>
+          </div>
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
