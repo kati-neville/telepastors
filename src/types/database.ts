@@ -1239,6 +1239,10 @@ export type Database = {
         };
         Returns: Json;
       };
+      purge_telepastor_history_batch: {
+        Args: { p_telepastor_id: string; p_limit?: number };
+        Returns: number;
+      };
       get_active_campaign_id: {
         Args: { p_organization_id?: string | null };
         Returns: string | null;

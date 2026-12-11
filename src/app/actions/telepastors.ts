@@ -544,7 +544,80 @@ export async function deleteTelepastorAction(
 
   const admin = createServiceRoleClient();
 
-  // Leaders are optional on telepastors — detach the team so the leader can be removed.
+  const reassignToId = parsed.data.reassignToId ?? null;
+  let movedCount = 0;
+  let movedToName: string | null = null;
+
+  if (reassignToId) {
+    if (existing.role !== "LEADER" && existing.role !== "GOVERNOR") {
+      return {
+        success: false,
+        error: "Only leaders and governors have members to move.",
+      };
+    }
+
+    if (reassignToId === id) {
+      return {
+        success: false,
+        error: "Choose someone other than the member being deleted.",
+      };
+    }
+
+    const { data: target, error: targetError } = await admin
+      .from("telepastors")
+      .select("id, name, role, is_active, governor_id, organization_id")
+      .eq("id", reassignToId)
+      .maybeSingle();
+
+    if (targetError) {
+      return {
+        success: false,
+        error: toActionErrorMessage(targetError, "Unable to check the new account."),
+      };
+    }
+
+    if (
+      !target ||
+      target.organization_id !== existing.organization_id ||
+      target.role !== existing.role ||
+      !target.is_active
+    ) {
+      return {
+        success: false,
+        error: `Choose an active ${
+          existing.role === "LEADER" ? "leader" : "governor"
+        } to move the members to.`,
+      };
+    }
+
+    // Members keep their own roles: telepastors stay telepastors under the new
+    // leader (and that leader's governor); leaders and telepastors under a
+    // governor move to the new governor with their teams intact.
+    const { data: moved, error: moveError } =
+      existing.role === "LEADER"
+        ? await admin
+            .from("telepastors")
+            .update({ leader_id: target.id, governor_id: target.governor_id })
+            .eq("leader_id", id)
+            .select("id")
+        : await admin
+            .from("telepastors")
+            .update({ governor_id: target.id })
+            .eq("governor_id", id)
+            .select("id");
+
+    if (moveError) {
+      return {
+        success: false,
+        error: toActionErrorMessage(moveError, "Unable to move the members."),
+      };
+    }
+
+    movedCount = moved?.length ?? 0;
+    movedToName = target.name;
+  }
+
+  // Leaders are optional on telepastors — detach anyone left so the leader can be removed.
   const { error: detachLeaderError } = await admin
     .from("telepastors")
     .update({ leader_id: null })
@@ -581,33 +654,48 @@ export async function deleteTelepastorAction(
       success: false,
       error: `This governor still has ${governorDependents} member${
         governorDependents === 1 ? "" : "s"
-      } assigned. Reassign them to another governor first.`,
+      } assigned. Choose another governor to move them to.`,
     };
   }
 
-  await recordAuditEvent({
-    actorId: session.telepastor.id,
-    action: AUDIT_ACTIONS.TELEPASTOR_DELETED,
-    entityType: "telepastor",
-    entityId: id,
-    metadata: {
-      name: existing.name,
-      phone: existing.phone,
-      role: existing.role,
-    },
-  });
+  // Clear call/assignment history in small batches first; deleting it all in
+  // one statement (via ON DELETE CASCADE) can exceed the statement timeout.
+  for (let batch = 0; batch < 1000; batch += 1) {
+    const { data: cleared, error: purgeError } = await admin.rpc(
+      "purge_telepastor_history_batch",
+      { p_telepastor_id: id, p_limit: 500 },
+    );
 
-  if (existing.auth_user_id) {
-    try {
-      await deleteAuthUser(existing.auth_user_id);
-    } catch (error) {
+    if (purgeError) {
       return {
         success: false,
         error: toActionErrorMessage(
-          error,
-          "Unable to delete the sign-in account.",
+          purgeError,
+          "Unable to clear this member's call history. Nothing else was deleted; try again.",
         ),
       };
+    }
+
+    if (!cleared) break;
+  }
+
+  // Delete the profile before the sign-in account, so a failure never leaves a
+  // profile that can't sign in.
+  const { error } = await admin.from("telepastors").delete().eq("id", id);
+
+  if (error) {
+    return {
+      success: false,
+      error: toActionErrorMessage(error, "Unable to delete this member."),
+    };
+  }
+
+  let authDeleteFailed = false;
+  if (existing.auth_user_id) {
+    try {
+      await deleteAuthUser(existing.auth_user_id);
+    } catch {
+      authDeleteFailed = true;
     }
   }
 
@@ -621,14 +709,21 @@ export async function deleteTelepastorAction(
     }
   }
 
-  const { error } = await admin.from("telepastors").delete().eq("id", id);
-
-  if (error) {
-    return {
-      success: false,
-      error: toActionErrorMessage(error, "Unable to delete this member."),
-    };
-  }
+  await recordAuditEvent({
+    actorId: session.telepastor.id,
+    action: AUDIT_ACTIONS.TELEPASTOR_DELETED,
+    entityType: "telepastor",
+    entityId: id,
+    metadata: {
+      name: existing.name,
+      phone: existing.phone,
+      role: existing.role,
+      ...(authDeleteFailed ? { authUserDeleteFailed: true } : {}),
+      ...(movedToName
+        ? { membersMovedTo: movedToName, membersMovedToId: reassignToId, membersMoved: movedCount }
+        : {}),
+    },
+  });
 
   revalidateTelepastorPaths();
   return { success: true, id };
