@@ -5,6 +5,7 @@ import {
 	canCreateTelepastor,
 } from "@/lib/auth/permissions";
 import { requireAuthSession } from "@/lib/auth/session";
+import { fetchActiveCampaign } from "@/lib/campaigns/active-campaign";
 import {
 	fetchGovernorOptions,
 	fetchLeaderOptions,
@@ -15,7 +16,8 @@ export default async function TelepastorsPage() {
 	await enforcePageAccess("/telepastors");
 	const session = await requireAuthSession();
 
-	const [{ telepastors, counts }, governors, leaders] = await Promise.all([
+	const [{ telepastors, counts }, governors, leaders, activeCampaign] =
+		await Promise.all([
 		fetchVisibleTelepastorsDirectoryEntries(),
 		session.telepastor.role === "SUPER_ADMIN"
 			? fetchGovernorOptions()
@@ -25,12 +27,14 @@ export default async function TelepastorsPage() {
 				? session.telepastor.id
 				: undefined,
 		),
+		fetchActiveCampaign(),
 	]);
 
 	return (
 		<TelepastorsDirectoryClient
 			telepastors={telepastors}
 			counts={counts}
+			activeCampaignName={activeCampaign?.name ?? null}
 			viewerRole={session.telepastor.role}
 			governors={governors}
 			leaders={leaders}

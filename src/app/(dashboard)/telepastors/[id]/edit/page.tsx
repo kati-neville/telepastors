@@ -25,6 +25,7 @@ import {
 import {
   fetchGovernorOptions,
   fetchLeaderOptions,
+  fetchMembersReportingTo,
 } from "@/lib/queries/telepastors";
 
 type EditTelepastorPageProps = {
@@ -38,10 +39,21 @@ export default async function EditTelepastorPage({
   const { session, telepastor } = await requireTelepastorEditAccess(id);
   const context = { telepastor: session.telepastor };
 
-  const [governors, leaders] = await Promise.all([
-    canChangeRole(context) ? fetchGovernorOptions() : Promise.resolve([]),
+  const canDelete = canDeleteTelepastor(context, telepastor);
+  const [governors, leaders, reportingMembers] = await Promise.all([
+    canChangeRole(context) || (canDelete && telepastor.role === "GOVERNOR")
+      ? fetchGovernorOptions()
+      : Promise.resolve([]),
     fetchLeaderOptions(),
+    canDelete ? fetchMembersReportingTo(telepastor) : Promise.resolve([]),
   ]);
+  const replacementOptions = (
+    telepastor.role === "GOVERNOR"
+      ? governors
+      : telepastor.role === "LEADER"
+        ? leaders
+        : []
+  ).filter((option) => option.id !== telepastor.id);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -86,8 +98,12 @@ export default async function EditTelepastorPage({
         <ActiveStatusSection telepastor={telepastor} />
       ) : null}
 
-      {canDeleteTelepastor(context, telepastor) ? (
-        <DeleteTelepastorSection telepastor={telepastor} />
+      {canDelete ? (
+        <DeleteTelepastorSection
+          telepastor={telepastor}
+          reportingMembers={reportingMembers}
+          replacementOptions={replacementOptions}
+        />
       ) : null}
     </div>
   );

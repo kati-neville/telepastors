@@ -19,29 +19,62 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { TelepastorDetail } from "@/types/domain";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import { RoleBadge } from "@/components/telepastors/telepastor-status-badge";
+import type { TelepastorDetail, TelepastorSummary } from "@/types/domain";
+
+/** Select value for "leave them without a leader" (leaders only). */
+const NO_LEADER = "__none__";
 
 export function DeleteTelepastorSection({
 	telepastor,
+	reportingMembers = [],
+	replacementOptions = [],
 }: {
 	telepastor: TelepastorDetail;
+	/** People who report directly to this leader or governor. */
+	reportingMembers?: TelepastorSummary[];
+	/** Other active leaders (or governors) who can take them over. */
+	replacementOptions?: TelepastorSummary[];
 }) {
 	const router = useRouter();
 	const [isPending, startTransition] = useTransition();
 	const [open, setOpen] = useState(false);
 	const [confirmName, setConfirmName] = useState("");
+	const [reassignTo, setReassignTo] = useState<string>("");
+
+	const isGovernor = telepastor.role === "GOVERNOR";
+	const hasMembers = reportingMembers.length > 0;
+	const positionLabel = isGovernor ? "governor" : "leader";
+	const reassignItems = [
+		...replacementOptions.map((option) => ({
+			value: option.id,
+			label: option.name,
+		})),
+		...(!isGovernor ? [{ value: NO_LEADER, label: "Don't move them (no leader)" }] : []),
+	];
+	const reassignChosen = !hasMembers || reassignTo !== "";
 
 	const nameMatches =
 		confirmName.trim().toLocaleLowerCase() ===
 		telepastor.name.trim().toLocaleLowerCase();
 
 	const handleConfirm = () => {
-		if (!nameMatches) return;
+		if (!nameMatches || !reassignChosen) return;
 
 		startTransition(async () => {
 			const result = await deleteTelepastorAction(telepastor.id, {
 				confirmName,
 				confirm: true,
+				...(hasMembers && reassignTo && reassignTo !== NO_LEADER
+					? { reassignToId: reassignTo }
+					: {}),
 			});
 
 			if (!result.success) {
@@ -49,7 +82,14 @@ export function DeleteTelepastorSection({
 				return;
 			}
 
-			toast.success(`${telepastor.name} was permanently deleted`);
+			const movedTo = replacementOptions.find((option) => option.id === reassignTo);
+			toast.success(
+				movedTo
+					? `${telepastor.name} was deleted. ${reportingMembers.length} member${
+							reportingMembers.length === 1 ? "" : "s"
+						} moved to ${movedTo.name}.`
+					: `${telepastor.name} was permanently deleted`,
+			);
 			setOpen(false);
 			router.push("/telepastors");
 			router.refresh();
@@ -65,10 +105,13 @@ export function DeleteTelepastorSection({
 					</h3>
 					<p className="text-sm text-muted-foreground">
 						Removes {telepastor.name}&apos;s account, sign-in access, and
-						related assignment/call history. Telepastors under a leader are
-						kept and become leaderless. Governors with members still assigned
-						cannot be deleted until those members are reassigned. This cannot
-						be undone.
+						related assignment/call history.
+						{hasMembers
+							? ` ${reportingMembers.length} ${
+									reportingMembers.length === 1 ? "person reports" : "people report"
+								} to this ${positionLabel}; you'll choose who takes them over.`
+							: ""}{" "}
+						This cannot be undone.
 					</p>
 				</div>
 
@@ -78,6 +121,7 @@ export function DeleteTelepastorSection({
 						setOpen(nextOpen);
 						if (!nextOpen) {
 							setConfirmName("");
+							setReassignTo("");
 						}
 					}}
 				>
@@ -89,7 +133,7 @@ export function DeleteTelepastorSection({
 							</Button>
 						}
 					/>
-					<AlertDialogContent>
+					<AlertDialogContent className="sm:max-w-xl">
 						<AlertDialogHeader>
 							<AlertDialogTitle>Delete {telepastor.name}?</AlertDialogTitle>
 							<AlertDialogDescription>
@@ -100,6 +144,60 @@ export function DeleteTelepastorSection({
 								to confirm.
 							</AlertDialogDescription>
 						</AlertDialogHeader>
+
+						{hasMembers ? (
+							<div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+								<p className="text-sm font-medium">
+									{reportingMembers.length}{" "}
+									{reportingMembers.length === 1 ? "person reports" : "people report"} to{" "}
+									{telepastor.name}
+								</p>
+								<ul className="max-h-40 space-y-1.5 overflow-y-auto text-sm">
+									{reportingMembers.map((member) => (
+										<li
+											key={member.id}
+											className="flex items-center justify-between gap-2"
+										>
+											<span className="truncate">{member.name}</span>
+											<RoleBadge role={member.role} />
+										</li>
+									))}
+								</ul>
+								<div className="space-y-2">
+									<Label htmlFor="delete-telepastor-reassign">
+										Move them to
+									</Label>
+									<Select
+										value={reassignTo || null}
+										items={reassignItems}
+										onValueChange={(value) => setReassignTo(value ? String(value) : "")}
+										disabled={isPending}
+									>
+										<SelectTrigger id="delete-telepastor-reassign" className="w-full">
+											<SelectValue placeholder={`Choose another ${positionLabel}`} />
+										</SelectTrigger>
+										<SelectContent>
+											{reassignItems.map((item) => (
+												<SelectItem key={item.value} value={item.value}>
+													{item.label}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+									<p className="text-xs text-muted-foreground">
+										{isGovernor
+											? "They keep their roles. Leaders move with their teams to the new governor."
+											: "They stay telepastors and report to the new leader and that leader's governor."}
+									</p>
+									{replacementOptions.length === 0 ? (
+										<p className="text-xs text-destructive">
+											There&apos;s no other active {positionLabel} to move them to.
+											{isGovernor ? " Make someone a governor first." : ""}
+										</p>
+									) : null}
+								</div>
+							</div>
+						) : null}
 
 						<div className="space-y-2">
 							<Label htmlFor="delete-telepastor-confirm-name">
@@ -120,7 +218,7 @@ export function DeleteTelepastorSection({
 							<AlertDialogAction
 								variant="destructive"
 								onClick={handleConfirm}
-								disabled={isPending || !nameMatches}
+								disabled={isPending || !nameMatches || !reassignChosen}
 							>
 								{isPending ? (
 									<>

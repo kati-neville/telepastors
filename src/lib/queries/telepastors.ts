@@ -230,6 +230,29 @@ export async function fetchGovernorOptions(): Promise<TelepastorSummary[]> {
 	return data ?? [];
 }
 
+/** Members who report directly to a leader or governor (used before deleting them). */
+export async function fetchMembersReportingTo(
+	member: Pick<Telepastor, "id" | "role">,
+): Promise<TelepastorSummary[]> {
+	if (member.role !== "LEADER" && member.role !== "GOVERNOR") {
+		return [];
+	}
+
+	const supabase = await createClient();
+	const { data, error } = await supabase
+		.from("telepastors")
+		.select("id, name, role, governor_id, leader_id")
+		.eq(member.role === "LEADER" ? "leader_id" : "governor_id", member.id)
+		.order("role")
+		.order("name");
+
+	if (error) {
+		throw new Error(error.message);
+	}
+
+	return data ?? [];
+}
+
 export async function fetchLeaderOptions(
 	governorId?: string,
 ): Promise<TelepastorSummary[]> {

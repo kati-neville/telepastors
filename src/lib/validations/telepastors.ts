@@ -81,6 +81,11 @@ export type ToggleActiveValues = z.infer<typeof toggleActiveSchema>;
 export const deleteTelepastorSchema = z.object({
   confirmName: z.string().trim().min(1, "Type the member's name to confirm"),
   confirm: z.literal(true, { message: "Confirmation is required" }),
+  /**
+   * Leader or governor who takes over the deleted member's people, in the same
+   * capacity. Leaving it out for a leader leaves their telepastors leaderless.
+   */
+  reassignToId: z.string().uuid().optional(),
 });
 
 export type DeleteTelepastorValues = z.infer<typeof deleteTelepastorSchema>;

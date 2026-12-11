@@ -1,12 +1,12 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { PhotoDownloadButton } from "@/components/telepastors/photo-download-button";
-import { cn } from "@/lib/utils";
+import { PhotoPreviewAvatar } from "@/components/telepastors/photo-preview-avatar";
 
 type TelepastorAvatarProps = {
   name: string;
   photoUrl?: string | null;
   size?: "sm" | "default" | "lg";
   className?: string;
+  /** Click to preview the photo, with a download button. */
   downloadable?: boolean;
 };
 
@@ -44,18 +44,13 @@ export function TelepastorAvatar({
   }
 
   return (
-    <div
-      className={cn(
-        "relative inline-flex shrink-0",
-        AVATAR_SIZE_CLASS[size],
-        className,
-      )}
-    >
-      <Avatar size={size} className="size-full">
-        <AvatarImage src={photoUrl!} alt={name} />
-        <AvatarFallback>{getInitials(name)}</AvatarFallback>
-      </Avatar>
-      <PhotoDownloadButton photoUrl={photoUrl!} name={name} />
-    </div>
+    <PhotoPreviewAvatar
+      name={name}
+      photoUrl={photoUrl!}
+      initials={getInitials(name)}
+      size={size}
+      sizeClassName={AVATAR_SIZE_CLASS[size]}
+      className={className}
+    />
   );
 }

@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, Info, Loader2, Send } from "lucide-react";
+import { AlertTriangle, Copy, Info, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
 import {
   confirmBroadcastAction,
@@ -42,6 +42,7 @@ import {
   BROADCAST_SCOPE_LABELS,
 } from "@/lib/broadcasts/labels";
 import { parseManualNumbers } from "@/lib/broadcasts/manual-numbers";
+import type { BroadcastDraft } from "@/lib/broadcasts/draft";
 import type { BroadcastAudienceCounts } from "@/lib/broadcasts/recipients";
 import type { BroadcastComposerValues } from "@/lib/validations/broadcasts";
 import {
@@ -56,6 +57,8 @@ type BroadcastComposerProps = {
   providerMode: "live" | "test" | "unconfigured";
   providerName: string | null;
   providerStatusMessage: string | null;
+  /** Pre-fills the composer when re-sending an earlier broadcast. */
+  initialDraft?: BroadcastDraft | null;
 };
 
 export function BroadcastComposer({
@@ -63,13 +66,19 @@ export function BroadcastComposer({
   providerMode,
   providerName,
   providerStatusMessage,
+  initialDraft = null,
 }: BroadcastComposerProps) {
   const router = useRouter();
   const providerConfigured = providerMode !== "unconfigured";
   const [isPending, startTransition] = useTransition();
-  const [audience, setAudience] = useState<BroadcastAudience>("ALL_MEMBERS");
-  const [message, setMessage] = useState("");
-  const [phoneNumbers, setPhoneNumbers] = useState("");
+  const [audience, setAudience] = useState<BroadcastAudience>(
+    initialDraft?.audience ?? "ALL_MEMBERS",
+  );
+  const [message, setMessage] = useState(initialDraft?.message ?? "");
+  const [phoneNumbers, setPhoneNumbers] = useState(
+    initialDraft?.phoneNumbers ?? "",
+  );
+  const [draft, setDraft] = useState(initialDraft);
   const [preview, setPreview] = useState<BroadcastPreview | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingValues, setPendingValues] =
@@ -145,6 +154,10 @@ export function BroadcastComposer({
 
       setMessage("");
       setPhoneNumbers("");
+      if (draft) {
+        setDraft(null);
+        router.replace("/broadcasts");
+      }
       router.refresh();
     });
   };
@@ -155,7 +168,7 @@ export function BroadcastComposer({
 
   return (
     <>
-      <Card>
+      <Card id="composer" className="scroll-mt-6">
         <CardHeader>
           <CardTitle>New SMS broadcast</CardTitle>
           <CardDescription>
@@ -165,6 +178,39 @@ export function BroadcastComposer({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
+          {draft ? (
+            <div className="flex items-start gap-3 rounded-lg border bg-muted/40 px-4 py-3 text-sm">
+              <Copy className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">Sending again</p>
+                <p className="mt-1 text-muted-foreground">
+                  {draft.note} Nothing is sent until you preview and confirm.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  <Link
+                    href={`/broadcasts/${draft.sourceId}`}
+                    className="font-medium underline underline-offset-4"
+                  >
+                    View original
+                  </Link>
+                  <button
+                    type="button"
+                    className="font-medium underline underline-offset-4"
+                    onClick={() => {
+                      setDraft(null);
+                      setAudience("ALL_MEMBERS");
+                      setMessage("");
+                      setPhoneNumbers("");
+                      router.replace("/broadcasts");
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           {!providerConfigured ? (
             <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
