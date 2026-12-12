@@ -96,7 +96,9 @@ export function BroadcastComposer({
     [audienceCounts],
   );
 
-  const isManual = audience === "MANUAL_NUMBERS";
+  // Re-sending to whoever didn't get an earlier broadcast: the server finds them.
+  const retry = draft?.retry ? { sourceId: draft.sourceId, ...draft.retry } : null;
+  const isManual = !retry && audience === "MANUAL_NUMBERS";
   const parsedNumbers = useMemo(
     () => parseManualNumbers(phoneNumbers),
     [phoneNumbers],
@@ -107,11 +109,13 @@ export function BroadcastComposer({
     parsedNumbers.invalid.length === 0;
 
   const handlePreview = () => {
-    const values: BroadcastComposerValues = {
-      message: message.trim(),
-      audience,
-      phoneNumbers: isManual ? phoneNumbers : undefined,
-    };
+    const values: BroadcastComposerValues = retry
+      ? { message: message.trim(), audience: "MANUAL_NUMBERS", retryOf: retry.sourceId }
+      : {
+          message: message.trim(),
+          audience,
+          phoneNumbers: isManual ? phoneNumbers : undefined,
+        };
 
     startTransition(async () => {
       const result = await previewBroadcastAction(values);
@@ -161,6 +165,13 @@ export function BroadcastComposer({
       router.refresh();
     });
   };
+
+  const creditShortfall =
+    preview &&
+    preview.creditBalance !== null &&
+    preview.creditBalance < preview.estimatedSmsUnits
+      ? preview.estimatedSmsUnits - preview.creditBalance
+      : 0;
 
   const skippedTotal = preview
     ? preview.skippedNoPhone + preview.skippedDuplicatePhone
@@ -254,71 +265,93 @@ export function BroadcastComposer({
             </p>
           )}
 
-          <div className="space-y-2">
-            <Label htmlFor="broadcast-audience">Recipient group</Label>
-            <Select
-              value={audience}
-              items={audienceItems}
-              onValueChange={(value) => {
-                if (value) setAudience(value as BroadcastAudience);
-              }}
-            >
-              <SelectTrigger id="broadcast-audience" className="w-full sm:max-w-sm">
-                <SelectValue placeholder="Select recipient group" />
-              </SelectTrigger>
-              <SelectContent>
-                {audienceItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              {isManual
-                ? `${BROADCAST_SCOPE_DESCRIPTIONS[audience]}.`
-                : `${BROADCAST_SCOPE_DESCRIPTIONS[audience]}. Inactive members and you are left out.`}
-            </p>
-          </div>
-
-          {isManual ? (
-            <div className="space-y-2">
-              <Label htmlFor="broadcast-numbers">Phone numbers</Label>
-              <Textarea
-                id="broadcast-numbers"
-                value={phoneNumbers}
-                onChange={(event) => setPhoneNumbers(event.target.value)}
-                placeholder="0241234567, 0501234567"
-                rows={2}
-                maxLength={2000}
-                aria-invalid={parsedNumbers.invalid.length > 0 || undefined}
-              />
-              <p className="text-xs text-muted-foreground">
-                Separate numbers with commas. Up to {MANUAL_NUMBERS_MAX}. If a
-                number belongs to a member, {"{name}"} uses their name;
-                otherwise {"{name}"} is left out.
+          {retry ? (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">Recipients</p>
+              <p className="text-sm">
+                The {retry.count} {retry.count === 1 ? "person" : "people"} who
+                didn&apos;t get the{" "}
+                <Link
+                  href={`/broadcasts/${retry.sourceId}`}
+                  className="underline underline-offset-4"
+                >
+                  earlier broadcast
+                </Link>
               </p>
-              {parsedNumbers.invalid.length > 0 ? (
-                <p className="text-sm text-destructive">
-                  Not a valid phone number: {parsedNumbers.invalid.join(", ")}
-                </p>
-              ) : parsedNumbers.valid.length > MANUAL_NUMBERS_MAX ? (
-                <p className="text-sm text-destructive">
-                  That&apos;s {parsedNumbers.valid.length} numbers. Type at most{" "}
-                  {MANUAL_NUMBERS_MAX}.
-                </p>
-              ) : parsedNumbers.valid.length > 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  {parsedNumbers.valid.length}{" "}
-                  {parsedNumbers.valid.length === 1 ? "number" : "numbers"}:{" "}
-                  {parsedNumbers.valid.join(", ")}
-                  {parsedNumbers.duplicates > 0
-                    ? ` (${parsedNumbers.duplicates} repeated left out)`
-                    : ""}
-                </p>
-              ) : null}
+              <p className="text-xs text-muted-foreground">
+                Only these numbers are sent to. To pick a different group, use
+                Clear above.
+              </p>
             </div>
-          ) : null}
+          ) : (
+            <>
+            <div className="space-y-2">
+              <Label htmlFor="broadcast-audience">Recipient group</Label>
+              <Select
+                value={audience}
+                items={audienceItems}
+                onValueChange={(value) => {
+                  if (value) setAudience(value as BroadcastAudience);
+                }}
+              >
+                <SelectTrigger id="broadcast-audience" className="w-full sm:max-w-sm">
+                  <SelectValue placeholder="Select recipient group" />
+                </SelectTrigger>
+                <SelectContent>
+                  {audienceItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {isManual
+                  ? `${BROADCAST_SCOPE_DESCRIPTIONS[audience]}.`
+                  : `${BROADCAST_SCOPE_DESCRIPTIONS[audience]}. Inactive members and you are left out.`}
+              </p>
+            </div>
+  
+            {isManual ? (
+              <div className="space-y-2">
+                <Label htmlFor="broadcast-numbers">Phone numbers</Label>
+                <Textarea
+                  id="broadcast-numbers"
+                  value={phoneNumbers}
+                  onChange={(event) => setPhoneNumbers(event.target.value)}
+                  placeholder="0241234567, 0501234567"
+                  rows={2}
+                  maxLength={2000}
+                  aria-invalid={parsedNumbers.invalid.length > 0 || undefined}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Separate numbers with commas. Up to {MANUAL_NUMBERS_MAX}. If a
+                  number belongs to a member, {"{name}"} uses their name;
+                  otherwise {"{name}"} is left out.
+                </p>
+                {parsedNumbers.invalid.length > 0 ? (
+                  <p className="text-sm text-destructive">
+                    Not a valid phone number: {parsedNumbers.invalid.join(", ")}
+                  </p>
+                ) : parsedNumbers.valid.length > MANUAL_NUMBERS_MAX ? (
+                  <p className="text-sm text-destructive">
+                    That&apos;s {parsedNumbers.valid.length} numbers. Type at most{" "}
+                    {MANUAL_NUMBERS_MAX}.
+                  </p>
+                ) : parsedNumbers.valid.length > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {parsedNumbers.valid.length}{" "}
+                    {parsedNumbers.valid.length === 1 ? "number" : "numbers"}:{" "}
+                    {parsedNumbers.valid.join(", ")}
+                    {parsedNumbers.duplicates > 0
+                      ? ` (${parsedNumbers.duplicates} repeated left out)`
+                      : ""}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            </>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="broadcast-message">Message</Label>
@@ -339,7 +372,9 @@ export function BroadcastComposer({
             type="button"
             className="w-full sm:w-auto"
             disabled={
-              isPending || !message.trim() || (isManual && !manualNumbersReady)
+              isPending ||
+              !message.trim() ||
+              (isManual && !manualNumbersReady)
             }
             onClick={handlePreview}
           >
@@ -385,12 +420,44 @@ export function BroadcastComposer({
                   ) : null}
                 </div>
                 <div>
-                  <p className="text-muted-foreground">Estimated SMS units</p>
+                  <p className="text-muted-foreground">Estimated SMS credits</p>
                   <p className="text-lg font-semibold">
-                    {preview.estimatedSmsUnits}
+                    {preview.estimatedSmsUnits.toLocaleString()}
                   </p>
+                  {preview.creditBalance !== null ? (
+                    <p
+                      className={
+                        creditShortfall > 0
+                          ? "text-xs font-medium text-destructive"
+                          : "text-xs text-muted-foreground"
+                      }
+                    >
+                      {preview.creditBalance.toLocaleString()} credits left
+                    </p>
+                  ) : preview.providerMode === "live" ? (
+                    <p className="text-xs text-muted-foreground">
+                      Couldn&apos;t check your credit balance
+                    </p>
+                  ) : null}
                 </div>
               </div>
+
+              {creditShortfall > 0 ? (
+                <div className="flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <div>
+                    <p className="font-medium">Not enough SMS credits</p>
+                    <p className="mt-1">
+                      This broadcast needs about{" "}
+                      {preview.estimatedSmsUnits.toLocaleString()} credits but
+                      you have {preview.creditBalance?.toLocaleString()}, so{" "}
+                      {creditShortfall.toLocaleString()} more are needed. Top up
+                      your Sailup account, then preview again. Or send to fewer
+                      people, or shorten the message.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
 
               {skippedTotal > 0 ? (
                 <p className="text-muted-foreground">
@@ -442,7 +509,7 @@ export function BroadcastComposer({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={isPending || !pendingValues}
+              disabled={isPending || !pendingValues || creditShortfall > 0}
               onClick={(event) => {
                 event.preventDefault();
                 handleConfirmSend();
@@ -453,6 +520,8 @@ export function BroadcastComposer({
                   <Loader2 className="animate-spin" />
                   Sending...
                 </>
+              ) : creditShortfall > 0 ? (
+                "Not enough credits"
               ) : preview?.providerMode === "test" ? (
                 "Confirm (test mode)"
               ) : preview?.providerConfigured ? (

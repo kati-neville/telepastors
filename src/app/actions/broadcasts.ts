@@ -17,7 +17,7 @@ import {
   estimateSmsUnits,
   personalizeBroadcastMessage,
 } from "@/lib/sms/message-utils";
-import { SmsProviderNotConfiguredError } from "@/lib/sms/types";
+import { SmsProviderNotConfiguredError, type SmsProvider } from "@/lib/sms/types";
 import { getSmsProviderStatusMessage } from "@/lib/sms/unconfigured-provider";
 import { buildScopeConfig } from "@/lib/queries/broadcasts";
 import { createClient } from "@/lib/supabase/server";
@@ -66,11 +66,17 @@ async function prepareBroadcast(
     };
   }
 
+  // A retry goes to numbers looked up from the earlier broadcast, saved like typed-in numbers.
+  const input: BroadcastComposerValues = parsed.data.retryOf
+    ? { ...parsed.data, audience: "MANUAL_NUMBERS", phoneNumbers: undefined }
+    : parsed.data;
+
   let resolved: ResolvedBroadcastRecipients;
   try {
     resolved = await resolveBroadcastRecipients({
-      audience: parsed.data.audience,
-      phoneNumbers: parsed.data.phoneNumbers,
+      audience: input.audience,
+      phoneNumbers: input.phoneNumbers,
+      retryOf: input.retryOf,
       organizationId: session.telepastor.organization_id,
       senderId: session.telepastor.id,
     });
@@ -84,15 +90,16 @@ async function prepareBroadcast(
   if (resolved.recipients.length === 0) {
     return {
       success: false,
-      error:
-        resolved.skippedNoPhone > 0
+      error: input.retryOf
+        ? "Everyone in the earlier broadcast already got it."
+        : resolved.skippedNoPhone > 0
           ? "No one in this group has a usable phone number."
           : "No active members are in this group.",
     };
   }
 
   const bodies = resolved.recipients.map((recipient) =>
-    personalizeBroadcastMessage(parsed.data.message, {
+    personalizeBroadcastMessage(input.message, {
       name: recipient.name,
       campaignName: resolved.campaignName,
     }),
@@ -102,7 +109,7 @@ async function prepareBroadcast(
     success: true,
     data: {
       session,
-      values: parsed.data,
+      values: input,
       resolved,
       bodies,
       estimatedSmsUnits: bodies.reduce(
@@ -124,6 +131,8 @@ export async function previewBroadcastAction(
   const provider = await getSmsProviderForOrganization(
     session.telepastor.organization_id,
   );
+  const creditBalance =
+    provider.mode === "live" ? await readCreditBalance(provider.provider) : null;
 
   return {
     success: true,
@@ -141,8 +150,24 @@ export async function previewBroadcastAction(
       providerConfigured: provider.provider.isConfigured,
       providerMode: provider.mode,
       providerName: provider.label,
+      creditBalance,
     },
   };
+}
+
+/** Best effort: null when the provider has no balance or Sailup doesn't answer. */
+async function readCreditBalance(provider: SmsProvider): Promise<number | null> {
+  if (!provider.getCreditBalance) return null;
+  try {
+    return await provider.getCreditBalance();
+  } catch (error) {
+    console.error("[broadcasts] credit balance", error);
+    return null;
+  }
+}
+
+function insufficientCreditsMessage(needed: number, balance: number) {
+  return `Not enough SMS credits: this broadcast needs about ${needed.toLocaleString()} and you have ${balance.toLocaleString()}. Top up your Sailup account, or send to fewer people or a shorter message.`;
 }
 
 export async function confirmBroadcastAction(
@@ -164,6 +189,17 @@ export async function confirmBroadcastAction(
     session.telepastor.organization_id,
   );
   const unavailableMessage = statusMessage ?? getSmsProviderStatusMessage();
+
+  // Checked again here: the balance may have changed since the preview.
+  const creditBalance = provider.isConfigured
+    ? await readCreditBalance(provider)
+    : null;
+  if (creditBalance !== null && creditBalance < estimatedSmsUnits) {
+    return {
+      success: false,
+      error: insufficientCreditsMessage(estimatedSmsUnits, creditBalance),
+    };
+  }
   const supabase = await createClient();
   const now = new Date().toISOString();
 

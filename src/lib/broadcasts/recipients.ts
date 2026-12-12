@@ -119,9 +119,60 @@ export function selectManualRecipients(
   };
 }
 
+/** Recipient statuses that mean the SMS never reached the person. */
+export const UNDELIVERED_RECIPIENT_STATUSES = ["FAILED", "SKIPPED"] as const;
+
+/** Recipients of an earlier broadcast (same organization) who didn't get it. */
+async function selectUndeliveredRecipients(
+  members: MemberRow[],
+  broadcastId: string,
+  organizationId: string,
+): Promise<Omit<ResolvedBroadcastRecipients, "campaignName">> {
+  const supabase = await createClient();
+  const { data: broadcast, error: broadcastError } = await supabase
+    .from("sms_broadcasts")
+    .select("id")
+    .eq("id", broadcastId)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (broadcastError) throw new Error(broadcastError.message);
+  if (!broadcast) throw new Error("The earlier broadcast was not found.");
+
+  const { data, error } = await supabase
+    .from("sms_broadcast_recipients")
+    .select("telepastor_id, contact_name, phone_normalized")
+    .eq("broadcast_id", broadcastId)
+    .in("status", [...UNDELIVERED_RECIPIENT_STATUSES]);
+  if (error) throw new Error(error.message);
+
+  const memberById = new Map(members.map((member) => [member.id, member]));
+  const seenPhones = new Set<string>();
+  const recipients: BroadcastRecipient[] = [];
+  let skippedDuplicatePhone = 0;
+
+  for (const row of data ?? []) {
+    if (seenPhones.has(row.phone_normalized)) {
+      skippedDuplicatePhone += 1;
+      continue;
+    }
+    seenPhones.add(row.phone_normalized);
+    const member = row.telepastor_id ? memberById.get(row.telepastor_id) : undefined;
+    recipients.push({
+      telepastorId: member?.id ?? null,
+      name: member?.name ?? row.contact_name ?? null,
+      role: member?.role ?? null,
+      phone_normalized: row.phone_normalized,
+    });
+  }
+
+  return { recipients, skippedNoPhone: 0, skippedDuplicatePhone };
+}
+
 export async function resolveBroadcastRecipients(input: {
   audience: BroadcastAudience;
   phoneNumbers?: string;
+  /** Re-send to whoever didn't get this earlier broadcast. */
+  retryOf?: string;
   organizationId: string;
   senderId: string;
 }): Promise<ResolvedBroadcastRecipients> {
@@ -130,8 +181,9 @@ export async function resolveBroadcastRecipients(input: {
     fetchActiveCampaign(),
   ]);
 
-  const selected =
-    input.audience === "MANUAL_NUMBERS"
+  const selected = input.retryOf
+    ? await selectUndeliveredRecipients(members, input.retryOf, input.organizationId)
+    : input.audience === "MANUAL_NUMBERS"
       ? selectManualRecipients(members, input.phoneNumbers ?? "")
       : selectAudienceRecipients(members, input.audience, input.senderId);
 
