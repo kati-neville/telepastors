@@ -215,6 +215,11 @@ export class SailupSmsProvider implements SmsProvider {
     this.client = new SailupClient(apiKey);
   }
 
+  async getCreditBalance(): Promise<number> {
+    const { balance } = await this.client.getBalance();
+    return balance;
+  }
+
   async send(input: { to: string; body: string }): Promise<SmsSendResult> {
     const { results } = await this.sendBulk({ messages: [input] });
     const [result] = results;

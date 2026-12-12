@@ -30,6 +30,8 @@ export type SmsProvider = {
     messages: Array<{ to: string; body: string; metadata?: Record<string, string> }>;
   }): Promise<SmsBulkSendResult>;
   getDeliveryStatus(messageId: string): Promise<SmsDeliveryStatus>;
+  /** SMS credits left on the account; only providers that bill per message have it. */
+  getCreditBalance?(): Promise<number>;
 };
 
 export class SmsProviderNotConfiguredError extends Error {

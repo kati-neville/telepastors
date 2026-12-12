@@ -23,7 +23,7 @@ import { RefreshCw, Send } from "lucide-react";
 import { failedRecipientPhones } from "@/lib/broadcasts/draft";
 import { BROADCAST_SCOPE_LABELS } from "@/lib/broadcasts/labels";
 import { fetchSmsBroadcastById } from "@/lib/queries/broadcasts";
-import { MANUAL_NUMBERS_MAX, type SmsRecipientStatus } from "@/types/domain";
+import type { SmsRecipientStatus } from "@/types/domain";
 
 const SCOPE_LABELS = BROADCAST_SCOPE_LABELS;
 
@@ -62,8 +62,7 @@ export default async function BroadcastDetailPage({
     (recipient) => recipient.status === "SKIPPED",
   ).length;
   const failedPhones = failedRecipientPhones(broadcast);
-  const canResendFailed =
-    failedPhones.length > 0 && failedPhones.length <= MANUAL_NUMBERS_MAX;
+  const canResendFailed = failedPhones.length > 0;
 
   return (
     <div className="space-y-6">

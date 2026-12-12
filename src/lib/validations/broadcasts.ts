@@ -16,9 +16,14 @@ export const broadcastComposerSchema = z
     }),
     /** Comma-separated numbers, used when audience is MANUAL_NUMBERS. */
     phoneNumbers: z.string().max(2000).optional(),
+    /**
+     * Re-send to the recipients of this earlier broadcast who didn't get it.
+     * The server looks them up, so there is no limit on how many.
+     */
+    retryOf: z.string().uuid().optional(),
   })
   .superRefine((values, ctx) => {
-    if (values.audience !== "MANUAL_NUMBERS") return;
+    if (values.audience !== "MANUAL_NUMBERS" || values.retryOf) return;
 
     const parsed = parseManualNumbers(values.phoneNumbers ?? "");
     if (parsed.invalid.length > 0) {

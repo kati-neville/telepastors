@@ -11,17 +11,26 @@ export type BroadcastDraft = {
   audience: BroadcastAudience;
   message: string;
   phoneNumbers: string;
+  /**
+   * Set when re-sending to the people who didn't get `sourceId`: the server
+   * looks them up, so there is no limit on how many.
+   */
+  retry: { count: number } | null;
   /** Shown above the composer so the sender knows where the draft came from. */
   note: string;
 };
 
 export type RedistributeMode = "all" | "failed";
 
+/** Numbers that never got the broadcast: it failed, or SMS wasn't set up (skipped). */
 export function failedRecipientPhones(broadcast: SmsBroadcastDetail): string[] {
   return [
     ...new Set(
       broadcast.recipients
-        .filter((recipient) => recipient.status === "FAILED")
+        .filter(
+          (recipient) =>
+            recipient.status === "FAILED" || recipient.status === "SKIPPED",
+        )
         .map((recipient) => recipient.phone_normalized),
     ),
   ];
@@ -40,15 +49,16 @@ export function buildBroadcastDraft(
   mode: RedistributeMode,
 ): BroadcastDraft {
   if (mode === "failed") {
-    const phones = failedRecipientPhones(broadcast).slice(0, MANUAL_NUMBERS_MAX);
+    const count = failedRecipientPhones(broadcast).length;
     return {
       sourceId: broadcast.id,
       audience: "MANUAL_NUMBERS",
       message: broadcast.message,
-      phoneNumbers: phones.join(", "),
-      note: `Re-sending to the ${phones.length} ${
-        phones.length === 1 ? "number" : "numbers"
-      } that failed last time.`,
+      phoneNumbers: "",
+      retry: { count },
+      note: `Re-sending only to the ${count} ${
+        count === 1 ? "person" : "people"
+      } who didn't get it last time.`,
     };
   }
 
@@ -63,6 +73,7 @@ export function buildBroadcastDraft(
       audience: "MANUAL_NUMBERS",
       message: broadcast.message,
       phoneNumbers: phones.join(", "),
+      retry: null,
       note: "Copied from an earlier broadcast, with the same numbers.",
     };
   }
@@ -73,6 +84,7 @@ export function buildBroadcastDraft(
       audience: broadcast.recipient_scope,
       message: broadcast.message,
       phoneNumbers: "",
+      retry: null,
       note: "Copied from an earlier broadcast. The group is worked out again now, so new members are included.",
     };
   }
@@ -82,6 +94,7 @@ export function buildBroadcastDraft(
     audience: "ALL_MEMBERS",
     message: broadcast.message,
     phoneNumbers: "",
+    retry: null,
     note: "Copied the message from an earlier broadcast. Its old recipient group no longer exists, so choose a group.",
   };
 }

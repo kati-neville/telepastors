@@ -486,4 +486,6 @@ export type BroadcastPreview = {
   providerConfigured: boolean;
   providerMode: "live" | "test" | "unconfigured";
   providerName: string | null;
+  /** Credits left on the SMS account; null when unknown (test mode, or Sailup didn't answer). */
+  creditBalance: number | null;
 };

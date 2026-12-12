@@ -35,7 +35,12 @@ import {
 import { SmsProviderNotConfiguredError } from "@/lib/sms/types";
 import { UnconfiguredSmsProvider } from "@/lib/sms/unconfigured-provider";
 import { broadcastComposerSchema } from "@/lib/validations/broadcasts";
-import { BROADCAST_AUDIENCES, type Telepastor } from "@/types/domain";
+import { buildBroadcastDraft, failedRecipientPhones } from "@/lib/broadcasts/draft";
+import {
+  BROADCAST_AUDIENCES,
+  type SmsBroadcastDetail,
+  type Telepastor,
+} from "@/types/domain";
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -324,6 +329,22 @@ function testManualNumbers() {
     }).success,
     "More than 20 typed numbers rejected",
   );
+  assert(
+    broadcastComposerSchema.safeParse({
+      message: "Hi",
+      audience: "MANUAL_NUMBERS",
+      retryOf: "6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+    }).success,
+    "Retry of an earlier broadcast needs no typed numbers",
+  );
+  assert(
+    !broadcastComposerSchema.safeParse({
+      message: "Hi",
+      audience: "MANUAL_NUMBERS",
+      retryOf: "not-a-uuid",
+    }).success,
+    "Retry id must be a UUID",
+  );
 
   const members = [
     { id: "t1", name: "Tele One", role: "TELEPASTOR" as const, phone: "0241234567", phone_normalized: "+233241234567" },
@@ -422,7 +443,31 @@ function testSmsTemplates() {
   assert(!assigned.includes("{link}") && !assigned.includes(":  "), "Missing link dropped cleanly");
 }
 
+function testResendFailedDraft() {
+  const recipient = (phone: string, status: string) =>
+    ({ phone_normalized: phone, status }) as SmsBroadcastDetail["recipients"][number];
+  const broadcast = {
+    id: "b1",
+    message: "Hello {name}",
+    recipient_scope: "ALL_MEMBERS",
+    recipients: [
+      ...Array.from({ length: 25 }, (_, i) =>
+        recipient(`+2332400000${String(i).padStart(2, "0")}`, "FAILED"),
+      ),
+      recipient("+233200000099", "SKIPPED"),
+      recipient("+233200000098", "DELIVERED"),
+    ],
+  } as unknown as SmsBroadcastDetail;
+
+  assert(failedRecipientPhones(broadcast).length === 26, "Failed and skipped count as undelivered");
+  const draft = buildBroadcastDraft(broadcast, "failed");
+  assert(draft.retry?.count === 26, "Resend-to-failed is not capped at 20");
+  assert(draft.phoneNumbers === "", "Retry draft leaves typed numbers empty");
+  assert(buildBroadcastDraft(broadcast, "all").retry === null, "Send again is not a retry");
+}
+
 async function main() {
+  testResendFailedDraft();
   testBroadcastPermissions();
   testRecipientSelectionValidation();
   testAudienceSelection();
